@@ -322,6 +322,20 @@ inline std::string uniqueRecPath(const std::string& dir, const std::string& base
     return p;
 }
 
+// Automatic recording: "<base> A", "<base> B"… — the first letter not used yet in
+// dir (FLAC or WAV), so the letters go on after a restart. Empty base: the
+// usual "Recording <date> <time>".
+inline std::string autoRecName(const std::string& dir, const std::string& baseIn) {
+    const std::string base = baseIn.empty() ? std::string() : safeRecName(baseIn);
+    if (base.empty()) return safeRecName("");
+    auto exists = [&](const std::string& f) { struct stat st; return ::stat(f.c_str(), &st) == 0; };
+    for (char c = 'A'; c <= 'Z'; ++c) {
+        const std::string n = base + " " + c;
+        if (!exists(dir + "/" + n + ".flac") && !exists(dir + "/" + n + ".wav")) return n;
+    }
+    return base;   // more than 26 sides: "<base> (2)"… by uniqueRecPath
+}
+
 // Does a name received from the page really designate a recording in dir?
 inline bool validRecFile(const std::string& dir, const std::string& name, std::string* full = nullptr) {
     if (name.empty() || name.size() > 255 || name[0] == '.' || name.find('/') != std::string::npos ||

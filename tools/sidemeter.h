@@ -90,10 +90,13 @@ public:
     bool armUp = true;              // no signal at the moment (arm raised)
     unsigned sideCount = 0;         // number of sides started (the page sees a new side)
     unsigned autoSides = 0;         // of which detected by themselves (stylus dropped after the arm was raised)
+    unsigned drops = 0, lifts = 0;  // groove back after the arm was raised (first side too) / arm seen raised
 
     void reset(unsigned rate) {
         blockLen_ = std::max(1u, rate / 10); rate_ = std::max(1u, rate);
-        cur_ = Block{}; armBlocks_ = 1000; armUp = true;
+        // Not "arm raised" yet: music already playing at start (or after a change of
+        // card) is not a stylus drop; 6 s of silence first make it one.
+        cur_ = Block{}; armBlocks_ = 0; armUp = false;
         startSide();
         sideCount = 0;
     }
@@ -186,13 +189,14 @@ private:
         // count), or nothing at all. A gap between two tracks, or the arm raised.
         if (b.ph < 3.16e-3f || lvl < -80.0) {
             if (++armBlocks_ >= kArm) {          // 6 s: arm raised, not counted
-                if (!armUp && started_) finish();    // the side is over: into the history now
+                if (!armUp && started_) { finish(); ++lifts; }   // the side is over: into the history now
                 armUp = true; nPend_ = 0;
             }
             if (!started_ || armUp) return;
             if (nPend_ < kArm) pend_[nPend_++] = b;                      // counted only if the music comes back
             return;
         }
+        if (armUp) ++drops;                                                            // groove again (automatic recording)
         if (armUp && armBlocks_ >= kArm && started_) { startSide(); ++autoSides; }   // the stylus is dropped again: new side
         armBlocks_ = 0; armUp = false; started_ = true;
         for (int i = 0; i < nPend_; ++i) append(pend_[i]);
@@ -216,7 +220,7 @@ private:
     std::vector<Block> blocks_;
     std::vector<Big> big_;
     Big bigCur_;
-    int armBlocks_ = 1000;
+    int armBlocks_ = 0;
     bool started_ = false;
     std::vector<double> mom_, rmsTmp_, pkTmp_;
 };

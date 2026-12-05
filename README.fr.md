@@ -23,7 +23,8 @@ Platine → (préampli phono) → carte son USB → Pi : vc-live → sortie de l
   reconstruits avec l'aide de l'autre canal.
 - **Préampli phono intégré** (correction RIAA numérique à ±0,012 dB) pour une platine branchée sans préampli.
 - **Enregistrement** de tes disques (son brut ou nettoyé) en **FLAC ou WAV**, 16 / 24 bits ou 32 bits flottant, à la
-  fréquence de ton choix, avec boutons Télécharger et Supprimer.
+  fréquence de ton choix, avec boutons Télécharger et Supprimer. **Mode automatique** : un fichier par face, qui
+  démarre quand le diamant est posé et qui est sauvegardé quand le bras est levé.
 - **Anti-distorsion de fin de face** : tu indiques la longueur de ton bras, ton alignement (Stevenson, Baerwald,
   Löfgren B ou sur mesure) et ta pointe ; le logiciel calcule et retire la distorsion de lecture.
 - **Niveaux** : vu-mètres avec crête maintenue et saturation mémorisée, conseil de réglage, équilibre G/D, stéréo / mono /
@@ -101,7 +102,7 @@ vc-bench --rate 48000 --seconds 10
 - **Sensibilité** : clics et craquements 0 à 5, protection de la musique.
 - **Niveaux** (repliable) : vu-mètres avec crête maintenue et saturation mémorisée, conseil de réglage, équilibre, stéréo / mono,
   bruit de fond, dynamique de la face (DR, crête / sonie, sonie).
-- **Enregistrement** : nom du fichier, son **brut ou nettoyé**, **FLAC ou WAV**, bits, fréquence, enregistrer / arrêter.
+- **Enregistrement** : **Manuel / Automatique** (un fichier par face), nom du fichier, son **brut ou nettoyé**, **FLAC ou WAV**, bits, fréquence, enregistrer / arrêter.
   Pendant l'enregistrement, un badge rouge **● REC** avec la durée reste dans la barre du haut
   (touche-le pour aller à la carte Enregistrement).
 - **Mes enregistrements** : une ligne par enregistrement (format, durée, taille, date) avec ⬇ télécharger et 🗑
@@ -242,6 +243,17 @@ Pour un fichier enregistré sans préampli : `vc-file brut.wav corrige.wav --ria
 Sur la page de réglage, carte **Enregistrement** :
 1. Écris le **nom du fichier** (par exemple « Artiste - Album - Face A »).
 2. **Enregistrer**, puis **Arrêter** à la fin de la face.
+
+Ou laisse-le faire tout seul : **Automatique** (un fichier par face).
+1. Choisis **Automatique** et écris le **début des noms** (par exemple « Artiste - Album - Face »).
+2. Pose le diamant : l'enregistrement démarre tout seul quand le sillon arrive. Lève le bras à la fin de la face :
+   après 6 s sans sillon, le fichier est sauvegardé tout seul (« Artiste - Album - Face A »). Retourne le disque, pose
+   le diamant : « … Face B » démarre. La lettre est la première pas encore utilisée dans le dossier.
+- La détection est celle de la mesure de la face : le sillon apporte toujours un peu de bruit dans les aigus, un bras
+  levé non (seulement du ronflement). Un blanc entre deux morceaux (moins de 6 s) ne coupe pas le fichier.
+- Le fichier finit par environ 6 s de silence (le temps d'être sûr que le bras est levé).
+- Une face qui joue déjà quand tu choisis Automatique n'est pas enregistrée toute seule : appuie sur **Enregistrer**
+  pour l'enregistrer quand même (même nom automatique, sauvegardé quand le bras est levé).
 
 - **Son à enregistrer** : **Brut** (le son de la platine sans déclick, avec la correction RIAA si le préampli intégré
   est choisi) ou **Nettoyé** (après déclick, dé-crackle et anti-distorsion, quelle que soit l'écoute choisie). Le choix

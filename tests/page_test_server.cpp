@@ -38,7 +38,7 @@ int main(int argc, char** argv) {
     std::map<std::string, std::string> st = {
         {"sens", "3"}, {"sensDeclick", "3"}, {"sensDecrackle", "3"}, {"declick", "3"}, {"decrackle", "3"}, {"protect", "1"},
         {"maxclick", "2"}, {"multiband", "1"}, {"stereo", "1"}, {"riaa", "0"}, {"phonoGain", "12"}, {"rumble", "1"},
-        {"recClean", "0"}, {"recFmt", "0"}, {"recBits", "0"}, {"layout", "\"\""}, {"mode", "2"}, {"ad", "1"}, {"armLen", "222"}, {"align", "2"}, {"null1", "60.325"},
+        {"recClean", "0"}, {"recFmt", "0"}, {"recBits", "0"}, {"recAuto", "0"}, {"recBase", "\"\""}, {"layout", "\"\""}, {"mode", "2"}, {"ad", "1"}, {"armLen", "222"}, {"align", "2"}, {"null1", "60.325"},
         {"null2", "117.42"}, {"stylus", "2"}, {"stylusUm", "7.6"}, {"disc", "0"}, {"autoPos", "1"}, {"posMm", "100"},
         {"sideMin", "20"}, {"adInt", "1"}, {"in", "\"hw:0,0\""}, {"out", "\"hw:0,0\""}, {"rate", "48000"}, {"periods", "3"}};
     std::string sig = "music";
@@ -65,7 +65,7 @@ int main(int argc, char** argv) {
         std::lock_guard<std::mutex> lk(mu);
         if (j.str("cmd") == "set") {
             for (auto& kv : j.kv) if (kv.first != "cmd") {
-                const bool text = kv.first == "in" || kv.first == "out" || kv.first == "layout";
+                const bool text = kv.first == "in" || kv.first == "out" || kv.first == "layout" || kv.first == "recBase";
                 st[kv.first] = text ? "\"" + jsonEscape(kv.second) + "\"" : kv.second;
             }
             if (j.has("sens")) st["sensDeclick"] = st["sensDecrackle"] = st["sens"];
@@ -149,7 +149,7 @@ int main(int argc, char** argv) {
                 "\"rate\":48000,\"outState\":\"RUNNING\",\"format\":\"24 bits\",\"latency\":46,\"rt\":true,"
                 "\"error\":\"\",\"clients\":%d,\"satPhono\":false,\"recOn\":%s,\"recSec\":%.0f,\"recLost\":0,\"recAvail\":true,\"recName\":\"\","
                 "\"recMsg\":\"\",\"adR\":120.0,\"adErr\":0.80,\"adV\":9.0,\"adSide\":95,\"adReady\":true,\"bal\":0.3,\"corr\":0.62,\"noise\":-61,"
-                "\"recClean\":false,\"sideSec\":%.0f,\"sideDr\":%s,\"sidePlr\":%s,\"sideLufs\":%s,\"sideArm\":%s,\"sideN\":%u,\"driftPpm\":12.4}",
+                "\"recClean\":false,\"recIsAuto\":false,\"sideSec\":%.0f,\"sideDr\":%s,\"sidePlr\":%s,\"sideLufs\":%s,\"sideArm\":%s,\"sideN\":%u,\"driftPpm\":12.4}",
                 db(pk[0]), db(pk[1]), db(pk[0]), db(pk[1]), clicks, clicks * 7, web.clients(), recOn ? "true" : "false",
                 recOn ? std::chrono::duration<double>(now - recT0).count() : 0.0, side.seconds,
                 nf(side.dr).c_str(), nf(side.plr).c_str(), nf(side.lufs).c_str(), side.armUp ? "true" : "false", side.sideCount);

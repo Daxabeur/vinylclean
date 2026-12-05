@@ -107,6 +107,8 @@ struct Settings {
     bool rumble = true;
     bool recClean = false;         // recording: false = raw turntable sound, true = cleaned sound
     int recFmt = 0;                // recording file: 0 FLAC, 1 WAV
+    bool recAuto = false;          // automatic recording: one file per side (stylus dropped → arm raised)
+    std::string recBase;           // name typed in the page (base of the automatic names)
     int recBits = 0;               // 0 = maximum (FLAC 24 bits, WAV 32-bit float), or 16 / 24 / 32
     std::string layout;            // order of the cards of the page ("id,id|id,id"), empty = default
     // Anti-distortion
@@ -128,10 +130,10 @@ static std::string settingsToJson(const Settings& s) {
     char b[4096];
     std::snprintf(b, sizeof b,
                   "{\"scale\":3,\"ad\":%d,\"armLen\":%g,\"align\":%d,\"null1\":%g,\"null2\":%g,\"stylus\":%d,\"stylusUm\":%g,\"disc\":%d,\"autoPos\":%d,\"posMm\":%g,\"sideMin\":%g,\"adInt\":%g,"
-                  "\"sens\":%d,\"sensDeclick\":%d,\"sensDecrackle\":%d,\"declick\":%g,\"decrackle\":%g,\"protect\":%d,\"maxclick\":%g,\"multiband\":%d,\"stereo\":%d,\"riaa\":%d,\"phonoGain\":%g,\"rumble\":%d,\"recClean\":%d,\"recFmt\":%d,\"recBits\":%d,\"layout\":\"%s\",\"mode\":%d,"
+                  "\"sens\":%d,\"sensDeclick\":%d,\"sensDecrackle\":%d,\"declick\":%g,\"decrackle\":%g,\"protect\":%d,\"maxclick\":%g,\"multiband\":%d,\"stereo\":%d,\"riaa\":%d,\"phonoGain\":%g,\"rumble\":%d,\"recClean\":%d,\"recFmt\":%d,\"recBits\":%d,\"recAuto\":%d,\"recBase\":\"%s\",\"layout\":\"%s\",\"mode\":%d,"
                   "\"in\":\"%s\",\"out\":\"%s\",\"rate\":%u,\"periods\":%d}",
                   s.adOn ? 1 : 0, s.armLen, s.align, s.null1, s.null2, s.stylus, s.stylusUm, s.disc, s.adAutoPos ? 1 : 0, s.posMm, s.sideMin, s.adInt,
-                  commonSens(s), declickSensForIntensity(s.declick), decrackleSensForIntensity(s.decrackle), s.declick, s.decrackle, s.protect, s.maxClick, s.multiband ? 1 : 0, s.stereo ? 1 : 0, s.riaa ? 1 : 0, s.phonoGainDb, s.rumble ? 1 : 0, s.recClean ? 1 : 0, s.recFmt, s.recBits, jsonEscape(s.layout).c_str(), s.mode,
+                  commonSens(s), declickSensForIntensity(s.declick), decrackleSensForIntensity(s.decrackle), s.declick, s.decrackle, s.protect, s.maxClick, s.multiband ? 1 : 0, s.stereo ? 1 : 0, s.riaa ? 1 : 0, s.phonoGainDb, s.rumble ? 1 : 0, s.recClean ? 1 : 0, s.recFmt, s.recBits, s.recAuto ? 1 : 0, jsonEscape(s.recBase).c_str(), jsonEscape(s.layout).c_str(), s.mode,
                   jsonEscape(s.inDev).c_str(), jsonEscape(s.outDev).c_str(), s.rate, s.periods);
     return b;
 }
@@ -152,6 +154,8 @@ static void settingsFromJson(const JsonFlat& j, Settings& s) {
     if (j.has("recFmt")) s.recFmt = j.num("recFmt") != 0 ? 1 : 0;
     if (j.has("recBits")) { const int b = int(j.num("recBits")); s.recBits = (b == 16 || b == 24 || b == 32) ? b : 0; }
     if (j.has("layout")) s.layout = j.str("layout").substr(0, 400);
+    if (j.has("recAuto")) s.recAuto = j.num("recAuto") != 0;
+    if (j.has("recBase")) { std::string b = j.str("recBase").substr(0, 400); s.recBase = b; }
     auto clampf = [](double v, double lo, double hi) { return float(std::fmin(hi, std::fmax(lo, v))); };
     if (j.has("ad")) s.adOn = j.num("ad") != 0;
     if (j.has("armLen")) s.armLen = clampf(j.num("armLen"), 150, 400);
@@ -354,6 +358,9 @@ struct Engine {
     }
 
     void run() {
+        // Very small numbers (digital silence in the filters: RIAA, measurements…) are
+        // treated as zero for the whole thread: no slow computations when nothing plays.
+        vc::DenormalGuard noDenormals;
         sched_param sp{};
         sp.sched_priority = 75;
         sh->rtOk = (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) == 0);
@@ -703,7 +710,8 @@ int main(int argc, char** argv) {
     const std::string sidesPath = settingsPath.substr(0, settingsPath.rfind('/') + 1) + "sides.txt";
     auto openHist = [](const std::string& f, const char* m) { return std::fopen(f.c_str(), m); };
     SideHistory sideHist;
-    unsigned seenAutoSides = 0;
+    unsigned seenAutoSides = 0, seenDrops = 0, seenLifts = 0;
+    bool autoRec = false;           // the recording in progress was started by itself
     sideHist.load(sidesPath, openHist);
     std::string lastError;
     Engine eng;
@@ -770,7 +778,9 @@ int main(int argc, char** argv) {
             sideNew = true;
         } else if (cmd == "rec_start" || cmd == "rec_stop" || cmd == "rec_delete") {
             std::lock_guard<std::mutex> lk(stMutex);
-            recCmds.push_back({cmd == "rec_start" ? 1 : cmd == "rec_stop" ? 2 : 3, j.str(cmd == "rec_delete" ? "file" : "name")});
+            // In automatic mode, "Record" records the side in progress the same way: automatic
+            // name ("<base> A"…) and saved when the arm is raised.
+            recCmds.push_back({cmd == "rec_start" ? (st.recAuto ? 4 : 1) : cmd == "rec_stop" ? 2 : 3, j.str(cmd == "rec_delete" ? "file" : "name")});
         }
         return "";
     };
@@ -895,6 +905,11 @@ int main(int argc, char** argv) {
             std::vector<RecCmd> cmds;
             { std::lock_guard<std::mutex> lk(stMutex); cmds.swap(recCmds); }
             for (auto& c : cmds) {
+                // 4: automatic start (stylus dropped), 5: automatic stop (arm raised).
+                bool autoNow = false;
+                if (c.kind == 4) { if (rec.recording()) continue; c.arg = autoRecName(recDir, c.arg); c.kind = 1; autoNow = true; }
+                if (c.kind == 5) { if (autoRec && rec.recording()) recStop("stop_auto"); autoRec = false; continue; }
+                if (c.kind == 2) autoRec = false;
                 if (c.kind == 1 && !rec.recording()) {
                     std::string err;
                     if (!engineOpen) err = "card_not_ready";
@@ -917,6 +932,7 @@ int main(int argc, char** argv) {
                     }
                     if (!err.empty()) { std::lock_guard<std::mutex> lk(stMutex); recMsg = "start_fail|" + err; }
                     wantRecs = true;
+                    if (rec.recording()) autoRec = autoNow;
                 } else if (c.kind == 2) {
                     recStop("saved");
                 } else if (c.kind == 3) {
@@ -977,6 +993,17 @@ int main(int argc, char** argv) {
         // Stylus dropped (seen by the side measurement, which ignores the hum of a raised
         // arm): the anti-distortion position starts again from the edge of the record too.
         if (side.autoSides != seenAutoSides) { seenAutoSides = side.autoSides; sh.adNewSide.fetch_add(1); }
+        // Automatic recording: the stylus is dropped → a file starts; the arm is raised → it is saved.
+        if (side.drops != seenDrops) {
+            seenDrops = side.drops;
+            std::lock_guard<std::mutex> lk(stMutex);
+            if (st.recAuto) recCmds.push_back({4, st.recBase});
+        }
+        if (side.lifts != seenLifts) {
+            seenLifts = side.lifts;
+            std::lock_guard<std::mutex> lk(stMutex);
+            recCmds.push_back({5, ""});
+        }
         {   // A side has ended: into the history (kept on disk).
             SideMeter::Summary sm;
             if (side.takeFinished(sm)) { sideHist.add(sm); sideHist.save(sidesPath, openHist); wantSides = true; }
@@ -1044,7 +1071,8 @@ int main(int argc, char** argv) {
                 char rb[256];
                 std::snprintf(rb, sizeof rb, ",\"recOn\":%s,\"recSec\":%.1f,\"recLost\":%llu,\"recAvail\":true,\"recName\":\"",
                               rec.recording() ? "true" : "false", rec.seconds(), (unsigned long long)rec.droppedBlocks());
-                recJs = std::string(",\"satPhono\":") + (satPhonoRecent ? "true" : "false") + rb + jsonEscape(rec.recording() ? recName : std::string()) + "\",\"recMsg\":\"" + jsonEscape(msg) + "\"";
+                recJs = std::string(",\"satPhono\":") + (satPhonoRecent ? "true" : "false") + rb + jsonEscape(rec.recording() ? recName : std::string()) + "\",\"recMsg\":\"" + jsonEscape(msg) + "\""
+                      + ",\"recIsAuto\":" + (autoRec && rec.recording() ? "true" : "false");
             }
 #endif
             char b[1600];

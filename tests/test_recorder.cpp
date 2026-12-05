@@ -140,6 +140,14 @@ int main() {
         f = std::fopen((dir + "/Side A (2).flac").c_str(), "w"); std::fclose(f);
         check(uniqueRecPath(dir, "Side A") == dir + "/Side A (3).flac", "name already taken → \"(3)\", never overwritten");
     }
+    {   // automatic recording: "<base> A", "<base> B"… the first letter not used yet (FLAC or WAV)
+        check(autoRecName(dir, "Album") == "Album A", "automatic name: first side → \"Album A\"");
+        FILE* f = std::fopen((dir + "/Album A.flac").c_str(), "w"); std::fclose(f);
+        f = std::fopen((dir + "/Album B.wav").c_str(), "w"); std::fclose(f);
+        check(autoRecName(dir, "Album") == "Album C", "automatic name: A (FLAC) and B (WAV) taken → \"Album C\"");
+        check(autoRecName(dir, "AC/DC: Live") == "AC-DC- Live A", "automatic name: forbidden characters replaced");
+        check(autoRecName(dir, "").rfind("Recording ", 0) == 0, "automatic name without a base → date and time");
+    }
     check(!validRecFile(dir, "../test24.flac") && !validRecFile(dir, ".cache.flac") && !validRecFile(dir, "a/b.flac") &&
           !validRecFile(dir, "test24.wav") && !validRecFile(dir, "absent.flac") && validRecFile(dir, "test24.flac"),
           "download / delete: only the .flac files of the folder");

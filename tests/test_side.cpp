@@ -121,6 +121,23 @@ int main() {
         const std::string js = h2.json([](const std::string& x) { return x; });
         check("... JSON has null for the unknown DR", js.find("\"dr\":null") != std::string::npos ? 1.0 : 0.0, 1.0, 0.0);
     }
+    {
+        // Automatic recording: a "drop" = groove after ≥ 6 s of arm raised, a "lift" = arm seen raised.
+        SideTap tap; tap.prepare(rate); SideMeter m; m.reset(rate);
+        auto music = [&](double t, float& l, float& r) { l = r = float(0.2 * std::sin(2 * M_PI * 440 * t)); };
+        auto quiet = [&](double, float& l, float& r) { l = r = 0.f; };
+        feed(tap, m, 5, music);
+        check("music already playing at start: no drop", double(m.drops), 0.0, 0.0);
+        feed(tap, m, 8, quiet);
+        check("arm raised: one lift", double(m.lifts), 1.0, 0.0);
+        feed(tap, m, 3, music);
+        check("stylus dropped: one drop", double(m.drops), 1.0, 0.0);
+        feed(tap, m, 3, quiet); feed(tap, m, 3, music);
+        check("3 s gap between tracks: no lift, no drop", double(m.lifts * 10 + m.drops), 11.0, 0.0);
+        SideTap tap2; tap2.prepare(rate); SideMeter m2; m2.reset(rate);
+        feed(tap2, m2, 7, quiet); feed(tap2, m2, 2, music);
+        check("program started arm raised, then stylus dropped: one drop", double(m2.drops), 1.0, 0.0);
+    }
     std::printf(fails ? "\n%d FAILURE(S)\n" : "\nAll side dynamics tests passed.\n", fails);
     return fails ? 1 : 0;
 }

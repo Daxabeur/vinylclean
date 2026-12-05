@@ -22,7 +22,8 @@ Turntable → (phono preamp) → USB sound card → Pi: vc-live → sound card o
   help from the other channel.
 - **Built-in phono preamp** (digital RIAA correction within ±0.012 dB) for a turntable connected without a preamp.
 - **Recording** of your records (raw or cleaned sound) in **FLAC or WAV**, 16 / 24 bits or 32-bit float, at the
-  sample rate of your choice, with download and delete buttons.
+  sample rate of your choice, with download and delete buttons. **Automatic mode**: one file per side, started when
+  the stylus is dropped and saved when the arm is raised.
 - **End-of-side anti-distortion**: enter your tonearm length, alignment (Stevenson, Baerwald, Löfgren B or custom)
   and stylus type; the software computes and removes the playback distortion.
 - **Levels**: meters with peak hold and latched clipping, level advice, L/R balance, stereo / mono / phase check,
@@ -100,7 +101,7 @@ vc-bench --rate 48000 --seconds 10
 - **Sensitivity**: clicks and crackles 0 to 5, music protection.
 - **Levels** (foldable): meters with peak hold and latched clipping, level advice, balance, stereo / mono, background
   noise, dynamics of the side (DR, peak / loudness, loudness).
-- **Recording**: file name, **raw or cleaned** sound, **FLAC or WAV**, bits, sample rate, record / stop. While
+- **Recording**: **Manual / Automatic** (one file per side), file name, **raw or cleaned** sound, **FLAC or WAV**, bits, sample rate, record / stop. While
   recording, a red **● REC** badge with the time stays in the top bar (tap it to go to the recording card).
 - **My recordings**: one line per recording (format, duration, size, date) with ⬇ download and 🗑 delete (two taps);
   beyond 6 recordings, "Show the other recordings".
@@ -234,6 +235,17 @@ For a file recorded without a preamp: `vc-file raw.wav corrected.wav --riaa --ph
 On the control page, **Recording** card:
 1. Type the **file name** (for example "Artist - Album - Side A").
 2. **Record**, then **Stop** at the end of the side.
+
+Or let it work by itself: **Automatic** (one file per side).
+1. Choose **Automatic** and type the **base of the names** (for example "Artist - Album - Side").
+2. Drop the stylus: the recording starts by itself when the groove comes. Raise the arm at the end of the side: after
+   6 s without groove, the file is saved by itself ("Artist - Album - Side A"). Turn the record over, drop the stylus:
+   "… Side B" starts. The letter is the first one not used yet in the folder.
+- The detection is the one of the side measurement: the groove always brings a little noise in the treble, a raised
+  arm does not (only hum). A gap between two tracks (less than 6 s) does not cut the file.
+- The file ends with about 6 s of silence (the time needed to be sure the arm is raised).
+- A side already playing when you choose Automatic is not recorded by itself: press **Record** to record it anyway
+  (same automatic name, saved when the arm is raised).
 
 - **Sound to record**: **Raw** (the turntable sound without declick, with the RIAA correction if the built-in preamp
   is selected) or **Cleaned** (after declick, decrackle and anti-distortion, whatever listening mode you choose). The

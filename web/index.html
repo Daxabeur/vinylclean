@@ -433,8 +433,13 @@
 
   <section class="card" data-blk="rec" id="recCard">
     <h2 data-i18n="rec.title"></h2>
-    <label for="recName" data-i18n="rec.name"></label>
+    <div class="seg" id="recAuto" style="margin:4px 0 8px">
+      <button data-v="0"><span data-i18n="rec.manual"></span><small data-i18n="rec.manual.s"></small></button>
+      <button data-v="1"><span data-i18n="rec.auto"></span><small data-i18n="rec.auto.s"></small></button>
+    </div>
+    <label for="recName" id="recNameLbl" data-i18n="rec.name"></label>
     <input type="text" id="recName" maxlength="150" autocomplete="off">
+    <p class="note" id="recAutoNote" hidden></p>
     <div class="row">
       <label data-i18n="rec.source"></label>
       <div class="seg" id="recClean" style="margin-top:6px">
@@ -506,6 +511,7 @@
         <p><b data-i18n="rec.raw"></b> — <span data-i18n="rec.note"></span></p>
         <p><b data-i18n="rec.clean"></b> — <span data-i18n="rec.note.clean"></span></p>
         <p data-i18n="rec.help.fmt"></p>
+        <p data-i18n="rec.help.auto"></p>
       </div>
     </details>
   </section>
@@ -560,7 +566,7 @@ const I18N = {
     "rec.lost": "Warning: the disk could not keep up, a few fractions of a second are missing.",
     "rec.free": "Free space: {0} (≈ {1} of recording)",
     "rec.m.start_fail": "Cannot record: {0}", "rec.m.card_not_ready": "the sound card is not ready", "rec.m.no_space": "not enough space left (less than 300 MB)",
-    "rec.m.saved": "Saved: {0} ({1})", "rec.m.stop_error": "Recording stopped: {0} ({1})", "rec.m.stop_disk": "Disk almost full: recording stopped ({1})",
+    "rec.m.saved": "Saved: {0} ({1})", "rec.m.stop_auto": "Side finished (arm raised): {0} saved ({1})", "rec.m.stop_error": "Recording stopped: {0} ({1})", "rec.m.stop_disk": "Disk almost full: recording stopped ({1})",
     "rec.m.stop_card": "Sound card stopped: recording finished ({1})", "rec.m.stop_reconfig": "Card or sample rate changed: recording finished ({1})",
     "rec.m.lost": " — warning: a few blocks lost (disk too slow)",
     "rec.m.del_current": "The recording in progress cannot be deleted.", "rec.m.del_fail": "Cannot delete: {0}", "rec.m.del_ok": "Deleted: {0}",
@@ -617,6 +623,14 @@ const I18N = {
     "help.title": "Help: what each setting does",
     "rec.fmt.isMax": "(maximum)",
     "rec.help.fmt": "Format: FLAC is lossless and compressed, WAV uncompressed. Bits: “Maximum” keeps everything — FLAC 24 bits (all that the sound card gives), WAV 32-bit float (every value exactly, even above 0 dBFS). 16 bits: quality of a CD, with dither so that quiet passages are not distorted. Sample rate: the recording is made at the rate of the card; choosing another one changes the card's (about 1 s of silence, not during a recording).",
+    "rec.manual": "Manual", "rec.manual.s": "Record / Stop buttons", "rec.auto": "Automatic", "rec.auto.s": "one file per side",
+    "rec.base": "Base of the names (e.g. Artist - Album - Side)", "rec.base.ph": "e.g. Artist - Album - Side",
+    "rec.auto.wait": "Waiting for the stylus: recording starts by itself when the music comes, and stops 6 s after the arm is raised.",
+    "rec.auto.playing": "A side is already playing: it is not recorded by itself. Press Record to record it anyway (same automatic name, saved when the arm is raised).",
+    "rec.auto.next": "Next file: “{0}”.", "rec.auto.date": "Next file: named with the date and time.",
+    "rec.auto.on": "Automatic recording of this side: it stops by itself when the arm is raised.",
+    "rec.auto.manualOn": "Recording started by hand: stop it with the button.",
+    "rec.help.auto": "Automatic recording: each time the stylus is dropped (after the arm was raised for at least 6 s), a new file starts; it is saved by itself when the arm is raised (6 s of silence stay at the end). The name typed is a base: “Artist - Album - Side” gives “… Side A”, “… Side B”… (the first letter not used yet). A side already playing when Automatic is chosen is not recorded by itself: the Record button records it the same way (automatic name, saved when the arm is raised).",
     "sides.title": "Previous sides", "sides.empty": "No side yet (a side counts from one minute of music).",
     "sides.csv": "⬇ Table (CSV)", "sides.clear": "Clear the history", "sides.confirm": "Clear? (tap again)", "sides.noname": "side not recorded",
     "recs.more": "Show the {0} other recordings", "recs.less": "Show fewer",
@@ -660,7 +674,7 @@ const I18N = {
     "rec.lost": "Attention : le disque n'a pas suivi, quelques fractions de seconde manquent.",
     "rec.free": "Place libre : {0} (≈ {1} d'enregistrement)",
     "rec.m.start_fail": "Impossible d'enregistrer : {0}", "rec.m.card_not_ready": "la carte son n'est pas prête", "rec.m.no_space": "plus assez de place (moins de 300 Mo)",
-    "rec.m.saved": "Enregistré : {0} ({1})", "rec.m.stop_error": "Enregistrement arrêté : {0} ({1})", "rec.m.stop_disk": "Disque presque plein : enregistrement arrêté ({1})",
+    "rec.m.saved": "Enregistré : {0} ({1})", "rec.m.stop_auto": "Face terminée (bras levé) : {0} enregistré ({1})", "rec.m.stop_error": "Enregistrement arrêté : {0} ({1})", "rec.m.stop_disk": "Disque presque plein : enregistrement arrêté ({1})",
     "rec.m.stop_card": "Carte son arrêtée : enregistrement terminé ({1})", "rec.m.stop_reconfig": "Changement de carte ou de fréquence : enregistrement terminé ({1})",
     "rec.m.lost": " — attention : quelques blocs perdus (disque trop lent)",
     "rec.m.del_current": "On ne peut pas supprimer l'enregistrement en cours.", "rec.m.del_fail": "Suppression impossible : {0}", "rec.m.del_ok": "Supprimé : {0}",
@@ -717,6 +731,14 @@ const I18N = {
     "help.title": "Aide : ce que fait chaque réglage",
     "rec.fmt.isMax": "(maximum)",
     "rec.help.fmt": "Format : le FLAC est sans perte et compressé, le WAV non compressé. Bits : « Maximum » garde tout — FLAC 24 bits (tout ce que donne la carte son), WAV 32 bits flottant (chaque valeur exactement, même au-dessus de 0 dBFS). 16 bits : qualité d'un CD, avec un dither pour que les passages calmes ne soient pas déformés. Fréquence : l'enregistrement se fait à la fréquence de la carte ; en choisir une autre change celle de la carte (environ 1 s de silence, pas pendant un enregistrement).",
+    "rec.manual": "Manuel", "rec.manual.s": "boutons Enregistrer / Arrêter", "rec.auto": "Automatique", "rec.auto.s": "un fichier par face",
+    "rec.base": "Début des noms (ex. Artiste - Album - Face)", "rec.base.ph": "ex. Artiste - Album - Face",
+    "rec.auto.wait": "En attente du diamant : l'enregistrement démarre tout seul quand la musique arrive, et s'arrête 6 s après avoir levé le bras.",
+    "rec.auto.playing": "Une face joue déjà : elle n'est pas enregistrée toute seule. Appuie sur Enregistrer pour l'enregistrer quand même (même nom automatique, sauvegardé quand le bras est levé).",
+    "rec.auto.next": "Prochain fichier : « {0} ».", "rec.auto.date": "Prochain fichier : nommé avec la date et l'heure.",
+    "rec.auto.on": "Enregistrement automatique de cette face : il s'arrête tout seul quand le bras est levé.",
+    "rec.auto.manualOn": "Enregistrement lancé à la main : arrête-le avec le bouton.",
+    "rec.help.auto": "Enregistrement automatique : à chaque pose du diamant (après au moins 6 s de bras levé), un nouveau fichier démarre ; il est sauvegardé tout seul quand le bras est levé (6 s de silence restent à la fin). Le nom tapé est un début : « Artiste - Album - Face » donne « … Face A », « … Face B »… (la première lettre pas encore utilisée). Une face qui joue déjà quand on choisit Automatique n'est pas enregistrée toute seule : le bouton Enregistrer l'enregistre de la même façon (nom automatique, sauvegardé quand le bras est levé).",
     "sides.title": "Faces précédentes", "sides.empty": "Pas encore de face (une face compte à partir d'une minute de musique).",
     "sides.csv": "⬇ Tableau (CSV)", "sides.clear": "Effacer l'historique", "sides.confirm": "Effacer ? (appuie encore)", "sides.noname": "face non enregistrée",
     "recs.more": "Voir les {0} autres enregistrements", "recs.less": "En voir moins",
@@ -798,6 +820,7 @@ function render() {
   renderAd();
   fillCards();
   renderRecFmt();
+  renderRecAuto();
   applyLayout();
 }
 // ---- Anti-distortion: arm geometry (same formulas as the program) ----
@@ -1028,8 +1051,45 @@ $("recRate").addEventListener("change", () => {
   const r = +$("recRate").value; if (!r || r === S.rate || St.recOn) return;
   send({cmd: "set", in: S.in, out: S.out, rate: r}); $("info").textContent = t("changingCard");
 });
+// Automatic recording: one file per side, from the stylus drop to the raised arm.
+// The name typed is the base: "<base> A", "<base> B"…
+function nextAutoName() {
+  const base = $("recName").value.trim();
+  if (!base) return null;
+  const names = new Set((recs.items || []).map(it => it.name.replace(/\.(flac|wav)$/i, "").toLowerCase()));
+  for (const c of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") if (!names.has((base + " " + c).toLowerCase())) return base + " " + c;
+  return base;
+}
+function renderRecAuto() {
+  if (S.recAuto === undefined) return;
+  const auto = !!S.recAuto, on = !!St.recOn;
+  seg("recAuto", auto ? 1 : 0);
+  $("recNameLbl").textContent = t(auto ? "rec.base" : "rec.name");
+  $("recName").placeholder = t(auto ? "rec.base.ph" : "rec.placeholder");
+  if (document.activeElement !== $("recName") && S.recBase !== undefined && $("recName").value !== S.recBase) $("recName").value = S.recBase;
+  const n = $("recAutoNote");
+  n.hidden = !auto;
+  if (auto) {
+    const next = nextAutoName();
+    n.textContent = on ? (St.recIsAuto ? t("rec.auto.on") : t("rec.auto.manualOn"))
+      : (St.sideArm === false && St.running ? t("rec.auto.playing") : t("rec.auto.wait")) + " " + (next ? t("rec.auto.next", next) : t("rec.auto.date"));
+    n.className = "note" + (on || (St.sideArm === false && St.running) ? "" : " ok");
+  }
+}
+$("recAuto").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  S.recAuto = +b.dataset.v; renderRecAuto();
+  send({cmd: "set", recAuto: S.recAuto, recBase: $("recName").value.trim()});
+});
+// The name is kept by the program (base of the automatic names, the same on every screen).
+let recBaseTimer = 0;
+$("recName").addEventListener("input", () => {
+  clearTimeout(recBaseTimer);
+  recBaseTimer = setTimeout(() => { S.recBase = $("recName").value.trim(); send({cmd: "set", recBase: S.recBase}); renderRecAuto(); }, 500);
+});
 function recStatus() {
   renderRecFmt();
+  renderRecAuto();
   const on = !!St.recOn;
   $("recCard").hidden = St.recAvail === false;
   $("recStart").disabled = on || !St.running;

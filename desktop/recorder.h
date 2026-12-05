@@ -311,8 +311,22 @@ inline std::string safeRecName(const std::string& in) {
 // Free path in dir: "name.flac", otherwise "name (2).flac", "name (3).flac"…
 inline std::string uniqueRecPath(const std::string& dir, const std::string& base, const std::string& ext = ".flac") {
     std::string p = dir + "/" + base + ext;
-    for (int i = 2; fileExists(p) && i < 10000; ++i) p = dir + "/" + base + " (" + std::to_string(i) + ").flac";
+    for (int i = 2; fileExists(p) && i < 10000; ++i) p = dir + "/" + base + " (" + std::to_string(i) + ")" + ext;
     return p;
+}
+
+// Automatic recording: "<base> A", "<base> B"… — the first letter not used yet in
+// dir (FLAC or WAV), so the letters go on after a restart. Empty base: the
+// usual "Recording <date> <time>".
+inline std::string autoRecName(const std::string& dir, const std::string& baseIn) {
+    const std::string base = baseIn.empty() ? std::string() : safeRecName(baseIn);
+    if (base.empty()) return safeRecName("");
+    auto exists = [&](const std::string& f) { return fileExists(f); };
+    for (char c = 'A'; c <= 'Z'; ++c) {
+        const std::string n = base + " " + c;
+        if (!exists(dir + "/" + n + ".flac") && !exists(dir + "/" + n + ".wav")) return n;
+    }
+    return base;   // more than 26 sides: "<base> (2)"… by uniqueRecPath
 }
 
 // Does a name received from the page really designate a recording in dir?
