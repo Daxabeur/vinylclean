@@ -80,6 +80,7 @@ int main() {
         check("arm raised with a loud hum: seen as arm raised", m.armUp ? 1.0 : 0.0, 1.0, 0.0);
         feed(tap, m, 6, music);
         check("... then the stylus is dropped: new side", double(m.sideCount - n0), 1.0, 0.0);
+        check("... counted as found by itself (anti-distortion told)", double(m.autoSides), 1.0, 0.0);
         check("... duration of the new side (s)", m.seconds, 6.0, 0.3);
     }
     {

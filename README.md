@@ -190,7 +190,10 @@ The **Levels** card can be folded (its title then shows the advice only).
     the phono preamp (External / Built-in) or its gain: before and after would be two different signals mixed.
   - **Previous sides**: every side of at least one minute is kept (newest first, up to 50): DR, loudness, peak /
     loudness, duration, date, and the name of the recording made during it. Handy to compare the mastering of your
-    records. The list is kept by the program (file `sides.txt` next to the settings) and can be cleared.
+    records. The list is kept by the program (file `sides.txt` next to the settings), can be downloaded as a table
+    (**CSV**, for a spreadsheet) and cleared. A recording made during a side shows its DR in "My recordings".
+  - When the side measurement sees the stylus dropped by itself, the anti-distortion (automatic position) starts
+    again from the edge of the record too: its own detection could be fooled by the hum of a raised arm.
   - Clicks are part of the original sound: they can raise the peaks a little (DR uses the second highest peak to
     limit this). Checked against the DR and BS.1770 meters of FFmpeg on real records (±0.4 dB).
 

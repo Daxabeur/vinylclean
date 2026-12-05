@@ -195,7 +195,10 @@ La carte **Niveaux** se replie (son titre affiche alors seulement le conseil).
   - **Faces précédentes** : chaque face d'au moins une minute est gardée (la plus récente en haut, jusqu'à 50) : DR,
     sonie, crête / sonie, durée, date, et le nom de l'enregistrement fait pendant la face. Pratique pour comparer le
     mastering de tes disques. La liste est gardée par le programme (fichier `sides.txt` à côté des réglages) et peut
-    être effacée.
+    être téléchargée en tableau (**CSV**, pour un tableur) ou effacée. Un enregistrement fait pendant une face affiche
+    son DR dans « Mes enregistrements ».
+  - Quand la mesure de la face voit le diamant reposé toute seule, l'anti-distorsion (position automatique) repart
+    aussi du bord du disque : sa propre détection pouvait être trompée par le ronflement du bras levé.
   - Les clics font partie du son original : ils peuvent un peu relever les crêtes (le DR prend la deuxième plus haute
     crête pour limiter ça). Vérifié face aux mesures DR et BS.1770 de FFmpeg sur de vrais disques (±0,4 dB).
 

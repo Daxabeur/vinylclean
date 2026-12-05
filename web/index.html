@@ -128,6 +128,7 @@
   .reclist .meta { color: var(--dim); font-size: 13px; margin-top: 2px; }
   .reclist .fmt { font-size: 11px; font-weight: 700; color: var(--dim); border: 1px solid var(--line); border-radius: 5px;
     padding: 0 5px; margin-right: 6px; vertical-align: 1px; }
+  .reclist .fmt.good { color: var(--ok); border-color: var(--ok); } .reclist .fmt.bad { color: var(--bad); border-color: var(--bad); }
   .reclist .acts { display: flex; gap: 6px; flex: none; }
   .reclist .acts .btn { margin: 0; min-width: 46px; min-height: 44px; padding: 0 10px; display: flex; align-items: center; justify-content: center; }
   .reclist .acts .btn.confirm { min-width: 110px; }
@@ -276,7 +277,7 @@
       <summary><span data-i18n="sides.title"></span> <span id="sidesN" class="dim"></span></summary>
       <ul class="sidelist" id="sidesList"></ul>
       <p class="note" id="sidesEmpty" data-i18n="sides.empty"></p>
-      <button class="btn small danger" id="sidesClear" style="width:100%" data-i18n="sides.clear"></button>
+      <div class="recrow"><button class="btn small" id="sidesCsv" data-i18n="sides.csv"></button><button class="btn small danger" id="sidesClear" data-i18n="sides.clear"></button></div>
     </details>
     </details>
   </section>
@@ -617,7 +618,7 @@ const I18N = {
     "rec.fmt.isMax": "(maximum)",
     "rec.help.fmt": "Format: FLAC is lossless and compressed, WAV uncompressed. Bits: “Maximum” keeps everything — FLAC 24 bits (all that the sound card gives), WAV 32-bit float (every value exactly, even above 0 dBFS). 16 bits: quality of a CD, with dither so that quiet passages are not distorted. Sample rate: the recording is made at the rate of the card; choosing another one changes the card's (about 1 s of silence, not during a recording).",
     "sides.title": "Previous sides", "sides.empty": "No side yet (a side counts from one minute of music).",
-    "sides.clear": "Clear the history", "sides.confirm": "Clear? (tap again)", "sides.noname": "side not recorded",
+    "sides.csv": "⬇ Table (CSV)", "sides.clear": "Clear the history", "sides.confirm": "Clear? (tap again)", "sides.noname": "side not recorded",
     "recs.more": "Show the {0} other recordings", "recs.less": "Show fewer",
     "rec.badge": "REC", "side.reset": "The measurement starts again when you change the phono preamp or its gain.",
     "org.default": "Default order", "org.done": "Done", "org.up": "Up", "org.down": "Down", "org.stats": "Counters", "file.title2": "Clean a file"
@@ -717,7 +718,7 @@ const I18N = {
     "rec.fmt.isMax": "(maximum)",
     "rec.help.fmt": "Format : le FLAC est sans perte et compressé, le WAV non compressé. Bits : « Maximum » garde tout — FLAC 24 bits (tout ce que donne la carte son), WAV 32 bits flottant (chaque valeur exactement, même au-dessus de 0 dBFS). 16 bits : qualité d'un CD, avec un dither pour que les passages calmes ne soient pas déformés. Fréquence : l'enregistrement se fait à la fréquence de la carte ; en choisir une autre change celle de la carte (environ 1 s de silence, pas pendant un enregistrement).",
     "sides.title": "Faces précédentes", "sides.empty": "Pas encore de face (une face compte à partir d'une minute de musique).",
-    "sides.clear": "Effacer l'historique", "sides.confirm": "Effacer ? (appuie encore)", "sides.noname": "face non enregistrée",
+    "sides.csv": "⬇ Tableau (CSV)", "sides.clear": "Effacer l'historique", "sides.confirm": "Effacer ? (appuie encore)", "sides.noname": "face non enregistrée",
     "recs.more": "Voir les {0} autres enregistrements", "recs.less": "En voir moins",
     "rec.badge": "REC", "side.reset": "La mesure repart de zéro quand tu changes le préampli phono ou son gain.",
     "org.default": "Ordre par défaut", "org.done": "Terminé", "org.up": "Monter", "org.down": "Descendre", "org.stats": "Compteurs", "file.title2": "Nettoyer un fichier"
@@ -945,8 +946,23 @@ function renderSides() {
   }
   $("sidesN").textContent = sides.length ? "(" + sides.length + ")" : "";
   $("sidesEmpty").hidden = sides.length > 0;
-  $("sidesClear").hidden = !sides.length;
+  $("sidesClear").hidden = $("sidesCsv").hidden = !sides.length;
+  renderRecs();   // the recordings show the DR of their side
 }
+// Table of the sides for a spreadsheet (CSV, opened by Excel / LibreOffice).
+$("sidesCsv").addEventListener("click", () => {
+  const q = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const rows = [["date", "duration_s", "DR", "LUFS", "PLR_dB", "recording"].join(";")];
+  for (const it of sides) {
+    const d = new Date(it.end * 1000);
+    rows.push([q(d.toLocaleString()), Math.round(it.sec), it.dr == null ? "" : it.dr.toFixed(1), it.lufs.toFixed(1),
+      it.plr == null ? "" : it.plr.toFixed(1), q(it.name || "")].join(";"));
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + rows.join("\r\n")], {type: "text/csv"}));
+  a.download = "vinylclean-sides.csv"; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
 $("sidesClear").addEventListener("click", () => {
   const b = $("sidesClear");
   if (!b.classList.contains("confirm")) {
@@ -1041,8 +1057,10 @@ function renderRecs() {
     const li = document.createElement("li");
     const url = "/download/" + encodeURIComponent(it.name);
     const ext = (it.name.match(/\.(flac|wav)$/i) || ["", ""])[1].toUpperCase();
+    const sd = (typeof sides !== "undefined") ? sides.find(x => x.name === it.name && x.dr != null) : null;
+    const drTag = sd ? '<span class="fmt ' + (sd.dr >= 13.5 ? "good" : sd.dr < 7.5 ? "bad" : "") + '">DR ' + Math.round(sd.dr) + '</span>' : "";
     li.innerHTML = '<div class="txt"><div class="nm">' + esc(it.name.replace(/\.(flac|wav)$/i, "")) + '</div>' +
-      '<div class="meta">' + (ext ? '<span class="fmt">' + ext + '</span>' : "") + (it.rec ? t("recs.live") : "") +
+      '<div class="meta">' + (ext ? '<span class="fmt">' + ext + '</span>' : "") + drTag + (it.rec ? t("recs.live") : "") +
       dur(it.sec) + " · " + size(it.bytes) + " · " + esc(it.date) + '</div></div>' +
       '<div class="acts">' + (it.rec ? "" : '<a class="btn small" href="' + url + '" download title="' + esc(t("recs.download")) + '">⬇</a>' +
       '<button class="btn small danger" title="' + esc(t("recs.delete")) + '">🗑</button>') + '</div>';

@@ -643,6 +643,7 @@ int main(int argc, char** argv) {
     const std::string sidesPath = cfgDir + "/sides.txt";
     auto openHist = [](const std::string& f, const char* m) { return vcd::openUtf8(f, m); };
     SideHistory sideHist;
+    unsigned seenAutoSides = 0;
     sideHist.load(sidesPath, openHist);
     std::string lastError;
 
@@ -959,6 +960,9 @@ int main(int argc, char** argv) {
         { SideItem it; while (sh.side.pop(it)) side.add(it); }
         if (rec.recording()) side.setLabel(recName);
         if (sideNew.exchange(false)) side.startSide();
+        // Stylus dropped (seen by the side measurement, which ignores the hum of a raised
+        // arm): the anti-distortion position starts again from the edge of the record too.
+        if (side.autoSides != seenAutoSides) { seenAutoSides = side.autoSides; sh.adNewSide.fetch_add(1); }
         {   // A side has ended: into the history (kept on disk).
             SideMeter::Summary sm;
             if (side.takeFinished(sm)) { sideHist.add(sm); sideHist.save(sidesPath, openHist); wantSides = true; }

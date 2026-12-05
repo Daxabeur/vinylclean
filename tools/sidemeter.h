@@ -89,6 +89,7 @@ public:
     double lufs = NAN, plr = NAN, dr = NAN, peakDb = NAN, seconds = 0;
     bool armUp = true;              // no signal at the moment (arm raised)
     unsigned sideCount = 0;         // number of sides started (the page sees a new side)
+    unsigned autoSides = 0;         // of which detected by themselves (stylus dropped after the arm was raised)
 
     void reset(unsigned rate) {
         blockLen_ = std::max(1u, rate / 10); rate_ = std::max(1u, rate);
@@ -187,7 +188,7 @@ private:
             if (nPend_ < kArm) pend_[nPend_++] = b;                      // counted only if the music comes back
             return;
         }
-        if (armUp && armBlocks_ >= kArm && started_) startSide();       // the stylus is dropped again: new side
+        if (armUp && armBlocks_ >= kArm && started_) { startSide(); ++autoSides; }   // the stylus is dropped again: new side
         armBlocks_ = 0; armUp = false; started_ = true;
         for (int i = 0; i < nPend_; ++i) append(pend_[i]);
         nPend_ = 0;
