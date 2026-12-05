@@ -188,6 +188,9 @@ The **Levels** card can be folded (its title then shows the advice only).
     **New side** button, or with "I am dropping the stylus" (anti-distortion). The label under the duration says "arm
     raised" when it is detected. DR is shown after 12 s of music. The measurement also starts again when you change
     the phono preamp (External / Built-in) or its gain: before and after would be two different signals mixed.
+  - **Previous sides**: every side of at least one minute is kept (newest first, up to 50): DR, loudness, peak /
+    loudness, duration, date, and the name of the recording made during it. Handy to compare the mastering of your
+    records. The list is kept by the program (file `sides.txt` next to the settings) and can be cleared.
   - Clicks are part of the original sound: they can raise the peaks a little (DR uses the second highest peak to
     limit this). Checked against the DR and BS.1770 meters of FFmpeg on real records (±0.4 dB).
 

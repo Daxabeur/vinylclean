@@ -698,7 +698,12 @@ int main(int argc, char** argv) {
     // State shared with the web thread (lock: never in the audio thread).
     std::mutex stMutex;
     Settings pending;
-    std::atomic<bool> reconfig{false}, dirty{false}, wantCards{false}, changed{false}, sideNew{false};
+    std::atomic<bool> reconfig{false}, dirty{false}, wantCards{false}, changed{false}, sideNew{false}, wantSides{true}, sidesClear{false};
+    // History of the sides, next to the settings file.
+    const std::string sidesPath = settingsPath.substr(0, settingsPath.rfind('/') + 1) + "sides.txt";
+    auto openHist = [](const std::string& f, const char* m) { return std::fopen(f.c_str(), m); };
+    SideHistory sideHist;
+    sideHist.load(sidesPath, openHist);
     std::string lastError;
     Engine eng;
     eng.sh = &sh;
@@ -727,7 +732,7 @@ int main(int argc, char** argv) {
         return s;
     };
     WebServer::Callbacks cb;
-    cb.onConnect = [&]() { wantCards = true; wantRecs = true; return stateJson(); };
+    cb.onConnect = [&]() { wantCards = true; wantRecs = true; wantSides = true; return stateJson(); };
 #ifdef VC_RECORD
     cb.downloadPath = [&](const std::string& name) -> std::string {
         std::string full;
@@ -753,6 +758,10 @@ int main(int argc, char** argv) {
             changed = true;   // the main thread will send the state back to ALL screens
         } else if (cmd == "cards") {
             wantCards = true;
+        } else if (cmd == "sides") {
+            wantSides = true;
+        } else if (cmd == "sides_clear") {
+            sidesClear = true;
         } else if (cmd == "side_new") {
             sideNew = true;              // "New side": the dynamics of the side start again
         } else if (cmd == "ad_side") {
@@ -960,7 +969,16 @@ int main(int argc, char** argv) {
         }
         // Loudness and dynamic range (computed once per second).
         { SideItem it; while (sh.side.pop(it)) side.add(it); }
+#ifdef VC_RECORD
+        if (rec.recording()) side.setLabel(recName);
+#endif
         if (sideNew.exchange(false)) side.startSide();
+        {   // A side has ended: into the history (kept on disk).
+            SideMeter::Summary sm;
+            if (side.takeFinished(sm)) { sideHist.add(sm); sideHist.save(sidesPath, openHist); wantSides = true; }
+            if (sidesClear.exchange(false)) { sideHist.items.clear(); sideHist.save(sidesPath, openHist); wantSides = true; }
+            if (wantSides.exchange(false)) web.broadcast(sideHist.json([](const std::string& x) { return jsonEscape(x); }));
+        }
         { LevelItem it; while (sh.lv.pop(it)) levels.add(it); }
         if (now - lastLoud >= std::chrono::seconds(1)) { lastLoud = now; side.compute(); levels.compute(); }
         if (changed.exchange(false) && httpPort > 0) web.broadcast(stateJson());
@@ -1082,6 +1100,11 @@ int main(int argc, char** argv) {
                         tty ? "   " : "\n");
             std::fflush(stdout);
         }
+    }
+    {   // The side being played goes into the history too.
+        side.startSide();
+        SideMeter::Summary sm;
+        if (side.takeFinished(sm)) { sideHist.add(sm); sideHist.save(sidesPath, openHist); }
     }
     gRun = false;
 #ifdef VC_RECORD

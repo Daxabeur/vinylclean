@@ -82,6 +82,44 @@ int main() {
         check("... then the stylus is dropped: new side", double(m.sideCount - n0), 1.0, 0.0);
         check("... duration of the new side (s)", m.seconds, 6.0, 0.3);
     }
+    {
+        // History: a side of 70 s goes into it (with the recording name), a side of 30 s does not;
+        // saved and read back.
+        SideTap tap; tap.prepare(rate); SideMeter m; m.reset(rate);
+        const double a = std::pow(10.0, -23 / 20.0);
+        auto sine = [&](double t, float& l, float& r) { l = r = float(a * std::sin(2 * M_PI * 1000 * t)); };
+        feed(tap, m, 5, sine);
+        m.setLabel("My record - Side A.flac");
+        feed(tap, m, 65, sine);
+        m.startSide();
+        SideMeter::Summary sm{};
+        check("side of 70 s: summary made", m.takeFinished(sm) ? 1.0 : 0.0, 1.0, 0.0);
+        check("... its loudness (LUFS)", sm.lufs, -23.0, 0.1);
+        check("... its duration (s)", sm.seconds, 70.0, 0.3);
+        check("... recording name kept", sm.name == "My record - Side A.flac" ? 1.0 : 0.0, 1.0, 0.0);
+        feed(tap, m, 30, sine);
+        m.startSide();
+        check("side of 30 s: not kept", m.takeFinished(sm) ? 1.0 : 0.0, 0.0, 0.0);
+        // Arm raised after 80 s: the summary comes as soon as the arm is seen raised, once.
+        feed(tap, m, 80, sine);
+        feed(tap, m, 8, [&](double, float& l, float& r) { l = r = 0.f; });
+        check("arm raised after 80 s: summary right away", m.takeFinished(sm) ? 1.0 : 0.0, 1.0, 0.0);
+        check("... duration (s)", sm.seconds, 80.0, 0.3);
+        feed(tap, m, 5, sine);   // stylus dropped again: new side, no second summary
+        check("... not a second time at the next side", m.takeFinished(sm) ? 1.0 : 0.0, 0.0, 0.0);
+        SideHistory h, h2;
+        SideMeter::Summary s1 = {1700000000, 70, 11.5, -16.2, 14.0, -1.0, "A | B"};
+        h.add(s1); s1.name = ""; s1.dr = NAN; h.add(s1);
+        auto op = [](const std::string& f, const char* mo) { return std::fopen(f.c_str(), mo); };
+        const std::string path = "/tmp/vc-test-sides.txt";
+        h.save(path, op); h2.load(path, op); std::remove(path.c_str());
+        check("history saved and read back: count", double(h2.items.size()), 2.0, 0.0);
+        check("... newest first, DR unknown kept unknown", h2.items[0].dr, -1.0, 0.0);
+        check("... name with a separator survives", h2.items[1].name == "A   B" ? 1.0 : 0.0, 1.0, 0.0);
+        check("... DR", h2.items[1].dr, 11.5, 0.01);
+        const std::string js = h2.json([](const std::string& x) { return x; });
+        check("... JSON has null for the unknown DR", js.find("\"dr\":null") != std::string::npos ? 1.0 : 0.0, 1.0, 0.0);
+    }
     std::printf(fails ? "\n%d FAILURE(S)\n" : "\nAll side dynamics tests passed.\n", fails);
     return fails ? 1 : 0;
 }

@@ -23,6 +23,9 @@
 
 #include "loudness.h"
 #include <algorithm>
+#include <cstdio>
+#include <ctime>
+#include <string>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -94,10 +97,26 @@ public:
         sideCount = 0;
     }
     void startSide() {             // "New side" (button, or stylus dropped)
+        // The side that ends goes into the history if it lasted at least a minute.
+        finish();
+        label_.clear(); finished_ = false;
         blocks_.clear(); big_.clear(); bigCur_ = Big{}; nPend_ = 0;
         lufs = plr = dr = peakDb = NAN; seconds = 0; started_ = false;
         ++sideCount;
     }
+    // Name of the recording made during the side (the first one seen is kept).
+    void setLabel(const std::string& s) { if (label_.empty() && !s.empty() && started_) label_ = s.substr(0, 200); }
+    struct Summary { long long end; double seconds, dr, lufs, plr, peak; std::string name; };
+    // The side has ended (arm raised, new side, quit): summary if it lasted a minute (once).
+    void finish() {
+        if (finished_) return;
+        compute();
+        if (seconds >= 60.0 && std::isfinite(lufs)) {
+            fin_ = {(long long)std::time(nullptr), seconds, dr, lufs, plr, peakDb, label_};
+            hasFin_ = true; finished_ = true;
+        }
+    }
+    bool takeFinished(Summary& out) { if (!hasFin_) return false; out = fin_; hasFin_ = false; return true; }
     void add(const SideItem& it) {
         cur_.k += double(it.kl) + it.kr; cur_.l += it.ll; cur_.r += it.rr;
         cur_.pl = std::max(cur_.pl, it.pl); cur_.pr = std::max(cur_.pr, it.pr); cur_.ph = std::max(cur_.ph, it.ph); cur_.n += it.n;
@@ -160,7 +179,10 @@ private:
         // No groove: no treble peak above −50 dBFS (the hum of a raised arm does not
         // count), or nothing at all. A gap between two tracks, or the arm raised.
         if (b.ph < 3.16e-3f || lvl < -80.0) {
-            if (++armBlocks_ >= kArm) { armUp = true; nPend_ = 0; }   // 6 s: arm raised, not counted
+            if (++armBlocks_ >= kArm) {          // 6 s: arm raised, not counted
+                if (!armUp && started_) finish();    // the side is over: into the history now
+                armUp = true; nPend_ = 0;
+            }
             if (!started_ || armUp) return;
             if (nPend_ < kArm) pend_[nPend_++] = b;                      // counted only if the music comes back
             return;
@@ -181,6 +203,9 @@ private:
     Block pend_[kArm];
     int nPend_ = 0;
     unsigned blockLen_ = 4800, rate_ = 48000;
+    std::string label_;
+    Summary fin_{};
+    bool hasFin_ = false, finished_ = false;
     Block cur_;
     std::vector<Block> blocks_;
     std::vector<Big> big_;
@@ -188,6 +213,58 @@ private:
     int armBlocks_ = 1000;
     bool started_ = false;
     std::vector<double> mom_, rmsTmp_, pkTmp_;
+};
+
+// History of the last sides (newest first), kept in a small text file:
+// one side per line "end|seconds|dr|lufs|plr|peak|name".
+class SideHistory {
+public:
+    std::vector<SideMeter::Summary> items;
+    static constexpr size_t kMax = 50;
+    void add(const SideMeter::Summary& s) {
+        items.insert(items.begin(), s);
+        if (items.size() > kMax) items.resize(kMax);
+    }
+    // open(path, mode): fopen, or a UTF-8 aware version on Windows.
+    template <class Open> void load(const std::string& path, Open open) {
+        items.clear();
+        FILE* f = open(path, "rb");
+        if (!f) return;
+        char line[512];
+        while (items.size() < kMax && std::fgets(line, sizeof line, f)) {
+            SideMeter::Summary s{};
+            int pos = 0;
+            if (std::sscanf(line, "%lld|%lf|%lf|%lf|%lf|%lf|%n", &s.end, &s.seconds, &s.dr, &s.lufs, &s.plr, &s.peak, &pos) < 6 || pos <= 0) continue;
+            s.name = line + pos;
+            while (!s.name.empty() && (s.name.back() == '\n' || s.name.back() == '\r')) s.name.pop_back();
+            items.push_back(s);
+        }
+        std::fclose(f);
+    }
+    template <class Open> bool save(const std::string& path, Open open) const {
+        FILE* f = open(path, "wb");
+        if (!f) return false;
+        for (const auto& s : items) {
+            std::string n = s.name;
+            for (char& c : n) if (c == '\n' || c == '\r' || c == '|') c = ' ';
+            std::fprintf(f, "%lld|%.1f|%.2f|%.2f|%.2f|%.2f|%s\n", s.end, s.seconds, std::isfinite(s.dr) ? s.dr : -1.0,
+                         s.lufs, std::isfinite(s.plr) ? s.plr : -1.0, std::isfinite(s.peak) ? s.peak : -200.0, n.c_str());
+        }
+        return std::fclose(f) == 0;
+    }
+    // {"type":"sides","items":[{"end":…,"sec":…,"dr":…,"lufs":…,"plr":…,"name":"…"}]}
+    template <class Esc> std::string json(Esc esc) const {
+        std::string o = "{\"type\":\"sides\",\"items\":[";
+        char b[200];
+        for (size_t i = 0; i < items.size(); ++i) {
+            const auto& s = items[i];
+            std::snprintf(b, sizeof b, "%s{\"end\":%lld,\"sec\":%.0f,\"dr\":%s,\"lufs\":%.1f,\"plr\":%s,\"name\":\"", i ? "," : "",
+                          s.end, s.seconds, s.dr >= 0 ? std::to_string(s.dr).c_str() : "null", s.lufs,
+                          s.plr >= 0 ? std::to_string(s.plr).c_str() : "null");
+            o += b; o += esc(s.name); o += "\"}";
+        }
+        return o + "]}";
+    }
 };
 
 } // namespace vc

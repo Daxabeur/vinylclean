@@ -639,7 +639,11 @@ int main(int argc, char** argv) {
 
     std::mutex stMutex;
     Settings pending;
-    std::atomic<bool> reconfig{false}, dirty{false}, wantCards{true}, changed{false}, wantRecs{true}, wantFile{true}, sideNew{false};
+    std::atomic<bool> reconfig{false}, dirty{false}, wantCards{true}, changed{false}, wantRecs{true}, wantFile{true}, sideNew{false}, wantSides{true}, sidesClear{false};
+    const std::string sidesPath = cfgDir + "/sides.txt";
+    auto openHist = [](const std::string& f, const char* m) { return vcd::openUtf8(f, m); };
+    SideHistory sideHist;
+    sideHist.load(sidesPath, openHist);
     std::string lastError;
 
     Engine eng;
@@ -697,7 +701,7 @@ int main(int argc, char** argv) {
     }();
     vcd::HttpServer::Callbacks cb;
     cb.page = [&] { return page; };
-    cb.onConnect = [&]() { wantCards = true; wantRecs = true; wantFile = true; return std::vector<std::string>{stateJson(), fileJson()}; };
+    cb.onConnect = [&]() { wantCards = true; wantRecs = true; wantFile = true; wantSides = true; return std::vector<std::string>{stateJson(), fileJson()}; };
     cb.onMessage = [&](const std::string& m) -> std::string {
         JsonFlat j;
         if (!j.parse(m)) return "";
@@ -717,6 +721,10 @@ int main(int argc, char** argv) {
             changed = true;
         } else if (cmd == "cards") {
             wantCards = true;
+        } else if (cmd == "sides") {
+            wantSides = true;
+        } else if (cmd == "sides_clear") {
+            sidesClear = true;
         } else if (cmd == "side_new") {
             sideNew = true;              // "New side": the dynamics of the side start again
         } else if (cmd == "ad_side") {
@@ -949,7 +957,14 @@ int main(int argc, char** argv) {
 
         // ---- Loudness ----
         { SideItem it; while (sh.side.pop(it)) side.add(it); }
+        if (rec.recording()) side.setLabel(recName);
         if (sideNew.exchange(false)) side.startSide();
+        {   // A side has ended: into the history (kept on disk).
+            SideMeter::Summary sm;
+            if (side.takeFinished(sm)) { sideHist.add(sm); sideHist.save(sidesPath, openHist); wantSides = true; }
+            if (sidesClear.exchange(false)) { sideHist.items.clear(); sideHist.save(sidesPath, openHist); wantSides = true; }
+            if (wantSides.exchange(false)) web.broadcast(sideHist.json([](const std::string& x) { return jsonEscape(x); }));
+        }
         { LevelItem it; while (sh.lv.pop(it)) levels.add(it); }
         if (now - lastLoud >= std::chrono::seconds(1)) { lastLoud = now; side.compute(); levels.compute(); }
 
@@ -1038,6 +1053,11 @@ int main(int argc, char** argv) {
         }
     }
 
+    {   // The side being played goes into the history too.
+        side.startSide();
+        SideMeter::Summary sm;
+        if (side.takeFinished(sm)) { sideHist.add(sm); sideHist.save(sidesPath, openHist); }
+    }
     // ---- Quit: a recording in progress is stopped and saved (FLAC finalized) ----
     if (rec.recording()) rec.stop();
     job.cancel = true;

@@ -42,7 +42,13 @@ int main(int argc, char** argv) {
         {"null2", "117.42"}, {"stylus", "2"}, {"stylusUm", "7.6"}, {"disc", "0"}, {"autoPos", "1"}, {"posMm", "100"},
         {"sideMin", "20"}, {"adInt", "1"}, {"in", "\"hw:0,0\""}, {"out", "\"hw:0,0\""}, {"rate", "48000"}, {"periods", "3"}};
     std::string sig = "music";
-    std::atomic<bool> changed{false}, sideNew{false}, recOn{false};
+    std::atomic<bool> changed{false}, sideNew{false}, recOn{false}, wantSides{true}, sidesClear{false};
+    SideHistory hist;
+    auto openHist = [](const std::string& f, const char* m) { return std::fopen(f.c_str(), m); };
+    const std::string histPath = "/tmp/vc-page-test-sides.txt";
+    hist.load(histPath, openHist);
+    if (hist.items.empty())   // a few sides to show
+        for (int i = 0; i < 3; ++i) hist.add({(long long)std::time(nullptr) - 3600 * (3 - i), 1100.0 + 60 * i, 6.0 + 4 * i, -11.0 - 3 * i, 9.0 + 4 * i, -0.5, i == 1 ? "" : "Artist " + std::to_string(i + 1) + " - Album - Side A.flac"});
     std::chrono::steady_clock::time_point recT0;
     auto stateJson = [&] {
         std::lock_guard<std::mutex> lk(mu);
@@ -67,6 +73,8 @@ int main(int argc, char** argv) {
             changed = true;
         } else if (j.str("cmd") == "test") sig = j.str("sig");
         else if (j.str("cmd") == "side_new") sideNew = true;
+        else if (j.str("cmd") == "sides") wantSides = true;
+        else if (j.str("cmd") == "sides_clear") sidesClear = true;
         else if (j.str("cmd") == "rec_start") { recOn = true; recT0 = std::chrono::steady_clock::now(); }
         else if (j.str("cmd") == "rec_stop") recOn = false;
         return "";
@@ -106,7 +114,11 @@ int main(int argc, char** argv) {
         if (s == "music") { rnd = rnd * 1664525u + 1013904223u; if ((rnd >> 24) < 6) ++clicks; }
         levels.add(levelSums(l.data(), r.data(), P));
         side.add(tap.sums(l.data(), r.data(), P));
+        if (recOn) side.setLabel("Recording in progress.flac");
         if (sideNew.exchange(false)) side.startSide();
+        { SideMeter::Summary sm; if (side.takeFinished(sm)) { hist.add(sm); hist.save(histPath, openHist); wantSides = true; } }
+        if (sidesClear.exchange(false)) { hist.items.clear(); hist.save(histPath, openHist); wantSides = true; }
+        if (wantSides.exchange(false)) web.broadcast(hist.json([](const std::string& x) { return jsonEscape(x); }));
         next += std::chrono::microseconds(1000000ULL * P / rate);
         std::this_thread::sleep_until(next);
         const auto now = std::chrono::steady_clock::now();

@@ -192,6 +192,10 @@ La carte **Niveaux** se replie (son titre affiche alors seulement le conseil).
     avec le bouton **Nouvelle face**, ou avec « Je pose le diamant » (anti-distorsion). Sous la durée, « bras levé »
     s'affiche quand il est détecté. Le DR s'affiche après 12 s de musique. La mesure repart aussi de zéro quand tu
     changes le préampli phono (Externe / Intégré) ou son gain : avant et après seraient deux signaux différents mélangés.
+  - **Faces précédentes** : chaque face d'au moins une minute est gardée (la plus récente en haut, jusqu'à 50) : DR,
+    sonie, crête / sonie, durée, date, et le nom de l'enregistrement fait pendant la face. Pratique pour comparer le
+    mastering de tes disques. La liste est gardée par le programme (fichier `sides.txt` à côté des réglages) et peut
+    être effacée.
   - Les clics font partie du son original : ils peuvent un peu relever les crêtes (le DR prend la deuxième plus haute
     crête pour limiter ça). Vérifié face aux mesures DR et BS.1770 de FFmpeg sur de vrais disques (±0,4 dB).
 

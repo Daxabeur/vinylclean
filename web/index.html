@@ -160,6 +160,16 @@
   .help p b { color: var(--txt); font-weight: 600; }
   .help .sub:first-child { margin-top: 10px; }
   .stats.side { grid-template-columns: repeat(4, 1fr); margin-top: 4px; }
+  .dim { color: var(--dim); }
+  details.sides { margin-top: 10px; }
+  details.sides > summary { font-size: 14px; font-weight: 600; }
+  .sidelist { list-style: none; margin: 6px 0; padding: 0; }
+  .sidelist li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+  .sidelist li:first-child { border-top: 0; }
+  .sidelist .dr { flex: none; min-width: 54px; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .sidelist .dr.good { color: var(--ok); } .sidelist .dr.bad { color: var(--bad); }
+  .sidelist .txt { flex: 1; min-width: 0; word-break: break-word; }
+  .sidelist .meta { color: var(--dim); font-size: 12.5px; }
   @media (max-width: 520px) { .stats.side { grid-template-columns: repeat(2, 1fr); row-gap: 10px; } }
   .recbadge { background: var(--bad); color: #fff; border: 0; border-radius: 999px; font: inherit; font-size: 12px; font-weight: 700;
     padding: 4px 10px; cursor: pointer; font-variant-numeric: tabular-nums; animation: recblink 1.6s ease-in-out infinite; }
@@ -262,6 +272,12 @@
     </div>
     <p class="advice dim" id="sideAdvice"></p>
     <button class="btn small" id="sideNew" style="width:100%;margin-top:8px" data-i18n="side.new"></button>
+    <details id="sidesBox" class="sides">
+      <summary><span data-i18n="sides.title"></span> <span id="sidesN" class="dim"></span></summary>
+      <ul class="sidelist" id="sidesList"></ul>
+      <p class="note" id="sidesEmpty" data-i18n="sides.empty"></p>
+      <button class="btn small danger" id="sidesClear" style="width:100%" data-i18n="sides.clear"></button>
+    </details>
     </details>
   </section>
 
@@ -600,6 +616,8 @@ const I18N = {
     "help.title": "Help: what each setting does",
     "rec.fmt.isMax": "(maximum)",
     "rec.help.fmt": "Format: FLAC is lossless and compressed, WAV uncompressed. Bits: “Maximum” keeps everything — FLAC 24 bits (all that the sound card gives), WAV 32-bit float (every value exactly, even above 0 dBFS). 16 bits: quality of a CD, with dither so that quiet passages are not distorted. Sample rate: the recording is made at the rate of the card; choosing another one changes the card's (about 1 s of silence, not during a recording).",
+    "sides.title": "Previous sides", "sides.empty": "No side yet (a side counts from one minute of music).",
+    "sides.clear": "Clear the history", "sides.confirm": "Clear? (tap again)", "sides.noname": "side not recorded",
     "recs.more": "Show the {0} other recordings", "recs.less": "Show fewer",
     "rec.badge": "REC", "side.reset": "The measurement starts again when you change the phono preamp or its gain.",
     "org.default": "Default order", "org.done": "Done", "org.up": "Up", "org.down": "Down", "org.stats": "Counters", "file.title2": "Clean a file"
@@ -698,6 +716,8 @@ const I18N = {
     "help.title": "Aide : ce que fait chaque réglage",
     "rec.fmt.isMax": "(maximum)",
     "rec.help.fmt": "Format : le FLAC est sans perte et compressé, le WAV non compressé. Bits : « Maximum » garde tout — FLAC 24 bits (tout ce que donne la carte son), WAV 32 bits flottant (chaque valeur exactement, même au-dessus de 0 dBFS). 16 bits : qualité d'un CD, avec un dither pour que les passages calmes ne soient pas déformés. Fréquence : l'enregistrement se fait à la fréquence de la carte ; en choisir une autre change celle de la carte (environ 1 s de silence, pas pendant un enregistrement).",
+    "sides.title": "Faces précédentes", "sides.empty": "Pas encore de face (une face compte à partir d'une minute de musique).",
+    "sides.clear": "Effacer l'historique", "sides.confirm": "Effacer ? (appuie encore)", "sides.noname": "face non enregistrée",
     "recs.more": "Voir les {0} autres enregistrements", "recs.less": "En voir moins",
     "rec.badge": "REC", "side.reset": "La mesure repart de zéro quand tu changes le préampli phono ou son gain.",
     "org.default": "Ordre par défaut", "org.done": "Terminé", "org.up": "Monter", "org.down": "Descendre", "org.stats": "Compteurs", "file.title2": "Nettoyer un fichier"
@@ -721,7 +741,7 @@ function applyLang() {
   $("null1").title = t("ad.null1"); $("null2").title = t("ad.null2"); $("stylusUm").title = t("ad.um");
   for (const b of $("lang").querySelectorAll("button")) b.classList.toggle("sel", b.dataset.v === LANG);
   if (!ws || ws.readyState !== 1) $("info").textContent = t("connecting");
-  render(); status(); renderRecs(); fillCards();
+  render(); status(); renderRecs(); fillCards(); renderSides();
   if (document.body.classList.contains("org")) orgButtons();
 }
 $("lang").addEventListener("click", e => {
@@ -735,7 +755,7 @@ let ws = null, S = {}, St = {}, cards = [], dragging = null, sendTimer = null, p
 
 function connect() {
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
-  ws.onopen = () => { $("dot").classList.add("on"); send({cmd: "cards"}); };
+  ws.onopen = () => { $("dot").classList.add("on"); send({cmd: "cards"}); send({cmd: "sides"}); };
   ws.onclose = () => { $("dot").classList.remove("on"); $("info").textContent = t("disconnected"); setTimeout(connect, 1500); };
   ws.onmessage = ev => {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
@@ -743,6 +763,7 @@ function connect() {
     else if (m.type === "status") { St = m; status(); }
     else if (m.type === "cards") { cards = m.cards; fillCards(); }
     else if (m.type === "recs") { recs = m; renderRecs(); }
+    else if (m.type === "sides") { sides = m.items || []; renderSides(); }
   };
 }
 function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
@@ -908,6 +929,31 @@ function sideStatus() {
   $("sideAdvice").textContent = a; $("sideAdvice").className = "advice " + c;
 }
 $("sideNew").addEventListener("click", () => send({cmd: "side_new"}));
+// ---- History of the sides (each side of at least one minute, newest first) ----
+let sides = [];
+function renderSides() {
+  const ul = $("sidesList"); ul.innerHTML = "";
+  for (const it of sides) {
+    const d = new Date(it.end * 1000), p2 = v => String(v).padStart(2, "0");
+    const when = p2(d.getDate()) + "/" + p2(d.getMonth() + 1) + " " + p2(d.getHours()) + ":" + p2(d.getMinutes());
+    const li = document.createElement("li");
+    const drCls = it.dr == null ? "" : it.dr >= 13.5 ? "good" : it.dr < 7.5 ? "bad" : "";
+    li.innerHTML = '<b class="dr ' + drCls + '">' + (it.dr == null ? "–" : "DR " + Math.round(it.dr)) + '</b>' +
+      '<div class="txt"><div>' + (it.name ? esc(it.name.replace(/\.(flac|wav)$/i, "")) : '<span class="dim">' + esc(t("sides.noname")) + '</span>') + '</div>' +
+      '<div class="meta">' + when + " · " + dur(it.sec) + " · " + fr(it.lufs, 1) + " LUFS" + (it.plr == null ? "" : " · " + t("side.plr") + " " + fr(it.plr, 1) + " dB") + '</div></div>';
+    ul.appendChild(li);
+  }
+  $("sidesN").textContent = sides.length ? "(" + sides.length + ")" : "";
+  $("sidesEmpty").hidden = sides.length > 0;
+  $("sidesClear").hidden = !sides.length;
+}
+$("sidesClear").addEventListener("click", () => {
+  const b = $("sidesClear");
+  if (!b.classList.contains("confirm")) {
+    b.classList.add("confirm"); b.textContent = t("sides.confirm");
+    setTimeout(() => { b.classList.remove("confirm"); b.textContent = t("sides.clear"); }, 4000);
+  } else { send({cmd: "sides_clear"}); b.classList.remove("confirm"); b.textContent = t("sides.clear"); }
+});
 $("clipLatch").addEventListener("click", () => { clipIn = clipOut = false; for (const k in HOLD) HOLD[k] = {db: -120, t: 0}; levelsStatus(); });
 $("helpBox").addEventListener("toggle", () => { try { localStorage.setItem("vc.helpOpen", $("helpBox").open ? "1" : "0"); } catch (e) {} });
 try { if (localStorage.getItem("vc.helpOpen") === "1") $("helpBox").open = true; } catch (e) {}
