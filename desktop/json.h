@@ -83,12 +83,33 @@ inline double JsonFlat::num(const char* k, double def) const {
     return def;
 }
 inline std::string jsonEscape(const std::string& s) {
+    // Text sent to the page must be valid UTF-8, or the browser closes the
+    // WebSocket (a file named in Latin-1 on the disk would cut the page off for
+    // good): every invalid byte becomes U+FFFD.
     std::string o;
-    for (char c : s) {
-        if (c == '"' || c == '\\') { o += '\\'; o += c; }
-        else if (c == '\n') o += "\\n";
-        else if (static_cast<unsigned char>(c) < 0x20) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); o += b; }
-        else o += c;
+    const size_t n = s.size();
+    for (size_t i = 0; i < n;) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) {
+            if (c == '"' || c == '\\') { o += '\\'; o += char(c); }
+            else if (c == '\n') o += "\\n";
+            else if (c < 0x20 || c == 0x7F) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+            else o += char(c);
+            ++i;
+            continue;
+        }
+        int len = 0; unsigned cp = 0, lo = 0;
+        if (c >= 0xC2 && c <= 0xDF) { len = 2; cp = c & 0x1F; lo = 0x80; }
+        else if (c >= 0xE0 && c <= 0xEF) { len = 3; cp = c & 0x0F; lo = 0x800; }
+        else if (c >= 0xF0 && c <= 0xF4) { len = 4; cp = c & 0x07; lo = 0x10000; }
+        bool ok = len > 0 && i + size_t(len) <= n;
+        for (int k = 1; ok && k < len; ++k) {
+            const unsigned char d = static_cast<unsigned char>(s[i + size_t(k)]);
+            if ((d & 0xC0) != 0x80) ok = false; else cp = (cp << 6) | (d & 0x3F);
+        }
+        if (ok && (cp < lo || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))) ok = false;
+        if (ok) { o.append(s, i, size_t(len)); i += size_t(len); }
+        else { o += "\xEF\xBF\xBD"; ++i; }
     }
     return o;
 }

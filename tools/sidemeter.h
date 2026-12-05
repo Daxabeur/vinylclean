@@ -106,7 +106,12 @@ public:
         ++sideCount;
     }
     // Name of the recording made during the side (the first one seen is kept).
-    void setLabel(const std::string& s) { if (label_.empty() && !s.empty() && started_) label_ = s.substr(0, 200); }
+    void setLabel(const std::string& s) {
+        if (!label_.empty() || s.empty() || !started_) return;
+        size_t n = std::min<size_t>(s.size(), 200);
+        while (n > 0 && n < s.size() && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;   // whole UTF-8 characters
+        label_ = s.substr(0, n);
+    }
     struct Summary { long long end; double seconds, dr, lufs, plr, peak; std::string name; };
     // The side has ended (arm raised, new side, quit): summary if it lasted a minute (once).
     void finish() {

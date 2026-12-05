@@ -127,6 +127,7 @@ int main() {
     check(safeRecName("AC/DC: Back in Black?") == "AC-DC- Back in Black-", "forbidden characters replaced");
     check(safeRecName("  ../../etc/passwd  ") == "-..-etc-passwd", "cannot leave the folder");
     check(safeRecName("Side B.flac") == "Side B", "extra \".flac\" typed by the user removed");
+    check(safeRecName("Side C.WAV") == "Side C", "extra \".wav\" typed by the user removed");
     check(safeRecName("").rfind("Recording ", 0) == 0, "empty name → \"Recording <date> <time>\"");
     check(safeRecName(std::string(300, 'e') + "é").size() <= 150, "too long name shortened");
     {

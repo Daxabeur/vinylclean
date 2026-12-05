@@ -259,7 +259,8 @@ Sur la page de réglage, carte **Enregistrement** :
 - **Fréquence** : celles que ta carte accepte. L'enregistrement se fait à la fréquence de la carte (sans conversion) :
   choisir une autre fréquence change celle de la carte (≈ 1 s de silence, pas pendant un enregistrement).
 - Un fichier WAV est limité à 4 Go (environ 1 h 30 à 96 kHz en 32 bits flottant) : l'enregistrement s'arrête alors
-  tout seul.
+  tout seul. Son en-tête est mis à jour toutes les 10 s : après une coupure de courant, le fichier reste lisible
+  jusqu'à la dernière mise à jour.
 - Tu peux **écouter et régler le nettoyage** pendant l'enregistrement : l'enregistrement n'est pas touché.
 - Les fichiers sont dans `~/recordings` sur le Pi. Un nom déjà pris reçoit « (2) », « (3) »… : rien n'est jamais
   écrasé. Sans nom : « Recording <date> <heure> ».

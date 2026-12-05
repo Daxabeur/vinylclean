@@ -144,7 +144,8 @@ int main(int argc, char** argv) {
     }
     std::printf("Chain latency: %d samples (%.1f ms), compensated in the file\n", ch.latency(),
                 1000.0 * ch.latency() / w.sampleRate);
-    std::printf("Computing time: %.2f s, i.e. %.1f %% of one core for real time\n", secs, 100.0 * secs / std::fmax(dur, 1e-9));
+    if (dur >= 1.0) std::printf("Computing time: %.2f s, i.e. %.1f %% of one core for real time\n", secs, 100.0 * secs / dur);
+    else std::printf("Computing time: %.2f s\n", secs);
     if (clipped > 0)
         std::printf("WARNING: %zu samples clipped at 0 dBFS in the input. Clipping cannot be repaired:\n"
                     "lower the input gain of your sound card.\n", clipped);

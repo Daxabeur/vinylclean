@@ -625,6 +625,9 @@ int main(int argc, char** argv) {
 
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
+#ifdef SIGPIPE
+    std::signal(SIGPIPE, SIG_IGN);   // a closed connection must never kill the program (Linux)
+#endif
 
     Shared sh;
     auto pushToShared = [&](const Settings& s) {

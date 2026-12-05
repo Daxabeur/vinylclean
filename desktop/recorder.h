@@ -204,7 +204,7 @@ private:
     bool wav_ = false, float_ = false;
     uint32_t rnd_ = 22222;
     FILE* wf_ = nullptr;
-    uint64_t wavData_ = 0;
+    uint64_t wavData_ = 0, wavPatched_ = 0, wavPerSec_ = 1;
     long wavRiffPos_ = 4, wavDataPos_ = 0, wavFactPos_ = 0;
     bool openWav(const std::string& path, unsigned rate, int channels, int bits, const std::string& title, const std::string& comment) {
         wf_ = openUtf8(path, "wb");
@@ -226,7 +226,7 @@ private:
         tag("INAM", title); tag("ICRD", d); tag("ICMT", comment);
         h += "LIST"; u32(uint32_t(info.size())); h += info;
         h += "data"; wavDataPos_ = long(h.size()); u32(0);
-        wavData_ = 0;
+        wavData_ = 0; wavPatched_ = 0; wavPerSec_ = std::max<uint64_t>(1, uint64_t(rate) * align);
         return std::fwrite(h.data(), 1, h.size(), wf_) == h.size();
     }
     // Writer thread: packs and writes n samples. Returns an error message or nullptr.
@@ -241,20 +241,30 @@ private:
         }
         if (std::fwrite(b.data(), 1, k, wf_) != k) return "write error (disk full?)";
         wavData_ += add;
+        if (wavData_ - wavPatched_ >= wavPerSec_ * 10) { patchWav(); wavPatched_ = wavData_ & ~uint64_t(1); }
         return nullptr;
     }
-    void closeWav() {
-        if (!wf_) return;
+    // Writes the real sizes into the header, then goes back to the end of the file.
+    // Done every 10 s while recording: after a power cut, the WAV file is still
+    // readable up to the last update.
+    void patchWav() {
         auto put32 = [&](long pos, uint32_t v) {
             unsigned char q[4] = {(unsigned char)(v & 255), (unsigned char)((v >> 8) & 255), (unsigned char)((v >> 16) & 255), (unsigned char)(v >> 24)};
             std::fseek(wf_, pos, SEEK_SET); std::fwrite(q, 1, 4, wf_);
         };
         std::fflush(wf_);
-        const long end = wavDataPos_ + 4 + long(wavData_);
-        if (wavData_ & 1) { std::fseek(wf_, 0, SEEK_END); std::fputc(0, wf_); }   // chunks are word-aligned
+        const uint64_t pad = wavData_ & 1, riff = uint64_t(wavDataPos_) + 4 + wavData_ + pad - 8;   // 64 bits: > 2 GB on Windows too
         put32(wavDataPos_, uint32_t(wavData_));
-        put32(wavRiffPos_, uint32_t(end + (wavData_ & 1) - 8));
+        put32(wavRiffPos_, uint32_t(riff));
         if (wavFactPos_) put32(wavFactPos_, uint32_t(wavData_ / (4u * unsigned(ch_))));
+        std::fflush(wf_);
+        std::fseek(wf_, 0, SEEK_END);
+    }
+    void closeWav() {
+        if (!wf_) return;
+        std::fflush(wf_);
+        if (wavData_ & 1) { std::fseek(wf_, 0, SEEK_END); std::fputc(0, wf_); }   // chunks are word-aligned
+        patchWav();
         std::fclose(wf_); wf_ = nullptr;
     }
     FILE* fp_ = nullptr;
@@ -282,6 +292,7 @@ inline std::string safeRecName(const std::string& in) {
         std::string e = s.substr(s.size() - 5);
         for (auto& c : e) c = char(std::tolower(static_cast<unsigned char>(c)));
         if (e == ".flac") { s.erase(s.size() - 5); trim(s); }
+        else if (e.substr(1) == ".wav") { s.erase(s.size() - 4); trim(s); }   // ".wav" too
     }
     if (s.size() > 150) {
         size_t n = 150;

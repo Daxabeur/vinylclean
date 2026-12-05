@@ -247,7 +247,8 @@ On the control page, **Recording** card:
     (16-bit card, raw sound) is kept as is.
 - **Sample rate**: the rates your card accepts. The recording is made at the rate of the card (no conversion): choosing
   another rate changes the card's (about 1 s of silence, not during a recording).
-- A WAV file is limited to 4 GB (about 1 h 30 at 96 kHz in 32-bit float): the recording then stops by itself.
+- A WAV file is limited to 4 GB (about 1 h 30 at 96 kHz in 32-bit float): the recording then stops by itself. Its
+  header is updated every 10 s: after a power cut, the file is still readable up to the last update.
 - You can **listen and adjust the cleaning** while recording: the recording is not affected.
 - Files are stored in `~/recordings` on the Pi. A name already taken gets "(2)", "(3)"… : nothing is ever
   overwritten. With an empty name: "Recording <date> <time>".

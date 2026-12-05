@@ -53,7 +53,13 @@ FILE* openFile(const std::string& path, const char* mode) {
 
 bool sendAll(intptr_t s, const char* p, size_t n) {
     while (n > 0) {
+#ifdef MSG_NOSIGNAL
+        // Linux: a browser that closes the connection (download cancelled, tab
+        // closed) must not kill the program with SIGPIPE.
+        const int k = ::send(static_cast<sock_t>(s), p, int(std::min<size_t>(n, 1 << 20)), MSG_NOSIGNAL);
+#else
         const int k = ::send(static_cast<sock_t>(s), p, int(std::min<size_t>(n, 1 << 20)), 0);
+#endif
         if (k <= 0) return false;
         p += k; n -= size_t(k);
     }

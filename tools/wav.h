@@ -110,7 +110,7 @@ inline bool writeWav(const std::string& path, const WavData& w, std::string& err
         else if (bps == 3) { double d = std::nearbyint(v * 8388608.0); d = std::fmin(std::fmax(d, -8388608.0), 8388607.0); int32_t t = int32_t(d); p[0] = uint8_t(t); p[1] = uint8_t(t >> 8); p[2] = uint8_t(t >> 16); }
         else { double d = std::nearbyint(v * 2147483648.0); d = std::fmin(std::fmax(d, -2147483648.0), 2147483647.0); int32_t t = int32_t(d); memcpy(p, &t, 4); }
     }
-    fwrite(out.data(), 1, out.size(), f);
+    if (!out.empty()) fwrite(out.data(), 1, out.size(), f);
     const bool ok = !ferror(f);
     fclose(f);
     if (!ok) err = "write error " + path;
