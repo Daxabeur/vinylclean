@@ -100,8 +100,10 @@ vc-bench --rate 48000 --seconds 10
 - **Sensitivity**: clicks and crackles 0 to 5, music protection.
 - **Levels** (foldable): meters with peak hold and latched clipping, level advice, balance, stereo / mono, background
   noise, dynamics of the side (DR, peak / loudness, loudness).
-- **Recording**: file name, **raw or cleaned** sound, **FLAC or WAV**, bits, sample rate, record / stop, list of
-  recordings with download and delete.
+- **Recording**: file name, **raw or cleaned** sound, **FLAC or WAV**, bits, sample rate, record / stop. While
+  recording, a red **● REC** badge with the time stays in the top bar (tap it to go to the recording card).
+- **My recordings**: one line per recording (format, duration, size, date) with ⬇ download and 🗑 delete (two taps);
+  beyond 6 recordings, "Show the other recordings".
 - **Anti-distortion**: turntable and cartridge settings, tracking-error graph.
 - **Advanced settings**: separate declick / decrackle sensitivities, fine intensities, maximum click length,
   multiband / full band, linked / separate channels.
@@ -110,7 +112,8 @@ vc-bench --rate 48000 --seconds 10
   fails, the previous one is restored automatically.
 - **EN / FR** button in the top bar (the choice is remembered by the browser).
 - **Help** card (at the bottom, foldable): what each setting does. The explanations are no longer under the
-  settings, so the cards stay short.
+  settings, so the cards stay short; the small **?** next to a title opens the Help card at the right paragraph.
+- The top bar (connection, REC, card format) stays visible while scrolling.
 - **⇅ Arrange** button in the top bar: every card folds to its title with **▲ ▼** arrows; move the cards you use most
   to the top. On a computer the page has two columns: ▲ on the first card of the right column moves it to the end of the
   left one (and ▼ the other way). The order is saved by the program: the same on every screen. "Default order" puts
@@ -183,7 +186,8 @@ The **Levels** card can be folded (its title then shows the advice only).
   - Duration since the stylus drop. A **new side** starts by itself when the stylus is dropped after 6 s with the arm
     raised: no surface noise in the treble any more (the hum of a raised arm, even loud, is ignored). Also with the
     **New side** button, or with "I am dropping the stylus" (anti-distortion). The label under the duration says "arm
-    raised" when it is detected. DR is shown after 12 s of music.
+    raised" when it is detected. DR is shown after 12 s of music. The measurement also starts again when you change
+    the phono preamp (External / Built-in) or its gain: before and after would be two different signals mixed.
   - Clicks are part of the original sound: they can raise the peaks a little (DR uses the second highest peak to
     limit this). Checked against the DR and BS.1770 meters of FFmpeg on real records (±0.4 dB).
 

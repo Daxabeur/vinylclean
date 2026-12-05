@@ -42,7 +42,8 @@ int main(int argc, char** argv) {
         {"null2", "117.42"}, {"stylus", "2"}, {"stylusUm", "7.6"}, {"disc", "0"}, {"autoPos", "1"}, {"posMm", "100"},
         {"sideMin", "20"}, {"adInt", "1"}, {"in", "\"hw:0,0\""}, {"out", "\"hw:0,0\""}, {"rate", "48000"}, {"periods", "3"}};
     std::string sig = "music";
-    std::atomic<bool> changed{false}, sideNew{false};
+    std::atomic<bool> changed{false}, sideNew{false}, recOn{false};
+    std::chrono::steady_clock::time_point recT0;
     auto stateJson = [&] {
         std::lock_guard<std::mutex> lk(mu);
         std::string s = "{\"type\":\"settings\"";
@@ -66,6 +67,8 @@ int main(int argc, char** argv) {
             changed = true;
         } else if (j.str("cmd") == "test") sig = j.str("sig");
         else if (j.str("cmd") == "side_new") sideNew = true;
+        else if (j.str("cmd") == "rec_start") { recOn = true; recT0 = std::chrono::steady_clock::now(); }
+        else if (j.str("cmd") == "rec_stop") recOn = false;
         return "";
     };
     std::string err;
@@ -132,10 +135,11 @@ int main(int argc, char** argv) {
                 "{\"type\":\"status\",\"running\":true,\"inL\":%.1f,\"inR\":%.1f,\"outL\":%.1f,\"outR\":%.1f,\"sat\":false,"
                 "\"clicks\":%llu,\"crackles\":%llu,\"load\":23.0,\"loadMax\":31.0,\"xruns\":0,"
                 "\"rate\":48000,\"outState\":\"RUNNING\",\"format\":\"24 bits\",\"latency\":46,\"rt\":true,"
-                "\"error\":\"\",\"clients\":%d,\"satPhono\":false,\"recOn\":false,\"recSec\":0,\"recLost\":0,\"recAvail\":true,\"recName\":\"\","
+                "\"error\":\"\",\"clients\":%d,\"satPhono\":false,\"recOn\":%s,\"recSec\":%.0f,\"recLost\":0,\"recAvail\":true,\"recName\":\"\","
                 "\"recMsg\":\"\",\"adR\":120.0,\"adErr\":0.80,\"adV\":9.0,\"adSide\":95,\"adReady\":true,\"bal\":0.3,\"corr\":0.62,\"noise\":-61,"
                 "\"recClean\":false,\"sideSec\":%.0f,\"sideDr\":%s,\"sidePlr\":%s,\"sideLufs\":%s,\"sideArm\":%s,\"sideN\":%u,\"driftPpm\":12.4}",
-                db(pk[0]), db(pk[1]), db(pk[0]), db(pk[1]), clicks, clicks * 7, web.clients(), side.seconds,
+                db(pk[0]), db(pk[1]), db(pk[0]), db(pk[1]), clicks, clicks * 7, web.clients(), recOn ? "true" : "false",
+                recOn ? std::chrono::duration<double>(now - recT0).count() : 0.0, side.seconds,
                 nf(side.dr).c_str(), nf(side.plr).c_str(), nf(side.lufs).c_str(), side.armUp ? "true" : "false", side.sideCount);
             pk[0] = pk[1] = 0;
             web.broadcast(b);

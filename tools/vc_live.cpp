@@ -742,6 +742,9 @@ int main(int argc, char** argv) {
             std::lock_guard<std::mutex> lk(stMutex);
             Settings s = st;
             settingsFromJson(j, s);
+            // Another phono preamp setting = another signal: the dynamics of the side
+            // start again (blocks measured before and after would be mixed).
+            if (s.riaa != st.riaa || s.phonoGainDb != st.phonoGainDb || s.inDev != st.inDev) sideNew = true;
             const bool audioChange = s.inDev != st.inDev || s.outDev != st.outDev || s.rate != st.rate || s.periods != st.periods;
             if (audioChange) { pending = s; reconfig = true; s.inDev = st.inDev; s.outDev = st.outDev; s.rate = st.rate; s.periods = st.periods; }
             st = s;

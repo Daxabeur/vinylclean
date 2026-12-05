@@ -101,8 +101,11 @@ vc-bench --rate 48000 --seconds 10
 - **Sensibilité** : clics et craquements 0 à 5, protection de la musique.
 - **Niveaux** (repliable) : vu-mètres avec crête maintenue et saturation mémorisée, conseil de réglage, équilibre, stéréo / mono,
   bruit de fond, dynamique de la face (DR, crête / sonie, sonie).
-- **Enregistrement** : nom du fichier, son **brut ou nettoyé**, **FLAC ou WAV**, bits, fréquence, enregistrer / arrêter,
-  liste des enregistrements avec téléchargement et suppression.
+- **Enregistrement** : nom du fichier, son **brut ou nettoyé**, **FLAC ou WAV**, bits, fréquence, enregistrer / arrêter.
+  Pendant l'enregistrement, un badge rouge **● REC** avec la durée reste dans la barre du haut
+  (touche-le pour aller à la carte Enregistrement).
+- **Mes enregistrements** : une ligne par enregistrement (format, durée, taille, date) avec ⬇ télécharger et 🗑
+  supprimer (deux appuis) ; au-delà de 6 enregistrements, « Voir les autres enregistrements ».
 - **Anti-distorsion** : réglages de la platine et de la cellule, courbe de l'erreur d'angle.
 - **Paramètres avancés** : sensibilités séparées du déclick et du dé-crackle, intensités fines, longueur max d'un
   clic, multibande / pleine bande, canaux liés / séparés.
@@ -111,7 +114,8 @@ vc-bench --rate 48000 --seconds 10
   configuration échoue, l'ancienne est rétablie toute seule.
 - Bouton **EN / FR** dans la barre du haut (le choix est retenu par le navigateur).
 - Carte **Aide** (en bas, repliable) : ce que fait chaque réglage. Les explications ne sont plus sous les réglages,
-  les cartes restent courtes.
+  les cartes restent courtes ; le petit **?** à côté d'un titre ouvre l'Aide au bon paragraphe.
+- La barre du haut (connexion, REC, format de la carte) reste visible quand on fait défiler la page.
 - Bouton **⇅ Organiser** dans la barre du haut : chaque carte se replie sur son titre avec des flèches **▲ ▼** ; monte
   en haut les cartes que tu utilises le plus. Sur ordinateur la page a deux colonnes : ▲ sur la première carte de la
   colonne de droite la passe à la fin de celle de gauche (et ▼ dans l'autre sens). L'ordre est enregistré par le
@@ -186,7 +190,8 @@ La carte **Niveaux** se replie (son titre affiche alors seulement le conseil).
   - Durée depuis la pose du diamant. Une **nouvelle face** démarre toute seule quand le diamant est reposé après 6 s de
     bras levé : plus aucun bruit de sillon dans les aigus (le ronflement d'un bras levé, même fort, est ignoré). Aussi
     avec le bouton **Nouvelle face**, ou avec « Je pose le diamant » (anti-distorsion). Sous la durée, « bras levé »
-    s'affiche quand il est détecté. Le DR s'affiche après 12 s de musique.
+    s'affiche quand il est détecté. Le DR s'affiche après 12 s de musique. La mesure repart aussi de zéro quand tu
+    changes le préampli phono (Externe / Intégré) ou son gain : avant et après seraient deux signaux différents mélangés.
   - Les clics font partie du son original : ils peuvent un peu relever les crêtes (le DR prend la deuxième plus haute
     crête pour limiter ça). Vérifié face aux mesures DR et BS.1770 de FFmpeg sur de vrais disques (±0,4 dB).
 

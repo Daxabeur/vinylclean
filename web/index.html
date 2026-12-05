@@ -121,12 +121,17 @@
   .recstate .live { width: 12px; height: 12px; border-radius: 50%; background: var(--bad); animation: blink 1s infinite; }
   @keyframes blink { 50% { opacity: .25; } }
   .reclist { list-style: none; margin: 0; padding: 0; }
-  .reclist li { padding: 10px 0; border-top: 1px solid var(--line); }
+  .reclist li { padding: 8px 0; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
   .reclist li:first-child { border-top: 0; padding-top: 2px; }
+  .reclist .txt { flex: 1; min-width: 0; }
   .reclist .nm { font-weight: 600; word-break: break-word; }
-  .reclist .meta { color: var(--dim); font-size: 13px; margin: 2px 0 8px; }
-  .reclist .acts { display: flex; gap: 8px; }
-  .reclist .acts .btn { flex: 1; }
+  .reclist .meta { color: var(--dim); font-size: 13px; margin-top: 2px; }
+  .reclist .fmt { font-size: 11px; font-weight: 700; color: var(--dim); border: 1px solid var(--line); border-radius: 5px;
+    padding: 0 5px; margin-right: 6px; vertical-align: 1px; }
+  .reclist .acts { display: flex; gap: 6px; flex: none; }
+  .reclist .acts .btn { margin: 0; min-width: 46px; min-height: 44px; padding: 0 10px; display: flex; align-items: center; justify-content: center; }
+  .reclist .acts .btn.confirm { min-width: 110px; }
+  .recmore { width: 100%; margin-top: 6px; }
   /* Anti-distortion */
   input[type=number] { width: 100%; min-height: 46px; border-radius: 10px; border: 1px solid var(--line); background: #252931;
     color: var(--txt); font: inherit; padding: 0 12px; margin-top: 6px; user-select: text; -webkit-user-select: text; }
@@ -145,15 +150,33 @@
   header .lang + .info { margin-left: 10px; }
   .grid2 label { display: block; font-weight: 600; margin-top: 10px; }
   .help p { color: var(--dim); font-size: 14px; margin: 4px 0 8px; }
+  .qhelp { margin-left: 8px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); background: #252931;
+    color: var(--dim); font: inherit; font-size: 12px; font-weight: 700; line-height: 1; padding: 0; cursor: pointer; vertical-align: 1px;
+    text-transform: none; letter-spacing: 0; }
+  .qhelp:hover { color: var(--txt); }
+  .help h3.flash { animation: hflash 1.4s ease-out; }
+  @keyframes hflash { 0% { color: var(--acc); } 100% { color: inherit; } }
+  body.org .qhelp { display: none; }
   .help p b { color: var(--txt); font-weight: 600; }
   .help .sub:first-child { margin-top: 10px; }
   .stats.side { grid-template-columns: repeat(4, 1fr); margin-top: 4px; }
+  @media (max-width: 520px) { .stats.side { grid-template-columns: repeat(2, 1fr); row-gap: 10px; } }
+  .recbadge { background: var(--bad); color: #fff; border: 0; border-radius: 999px; font: inherit; font-size: 12px; font-weight: 700;
+    padding: 4px 10px; cursor: pointer; font-variant-numeric: tabular-nums; animation: recblink 1.6s ease-in-out infinite; }
+  @keyframes recblink { 50% { opacity: .65; } }
+  /* The summary of the levels repeats the advice only when the card is folded. */
+  #lvBox[open] .lvsum { display: none; }
   .stats b.good { color: var(--ok); } .stats b.bad { color: var(--bad); }
   /* Organizing the cards (▲ ▼): every card folds to its title. */
   .orgbtn { margin-left: auto; background: #252931; color: var(--dim); border: 1px solid var(--line); border-radius: 8px;
     font: inherit; font-size: 12px; font-weight: 600; padding: 4px 9px; cursor: pointer; white-space: nowrap; }
   .orgbtn + .lang { margin-left: 8px; }
   header { flex-wrap: wrap; row-gap: 4px; }
+  .orgtxt { margin-left: 5px; }
+  @media (max-width: 520px) { .orgtxt { display: none; } .orgbtn { font-size: 15px; padding: 2px 10px; } }
+  /* The top bar stays visible (connection, REC, card format) while scrolling. */
+  header { position: sticky; top: 0; z-index: 6; background: var(--bg); padding: 10px 2px 8px; margin-top: -12px;
+    box-shadow: 0 6px 10px -8px rgba(0, 0, 0, .8); }
   header .info { white-space: nowrap; }
   @media (max-width: 520px) { header .lang + .info { margin-left: auto; } }
   body.org .orgbtn { background: var(--acc); color: #1a1408; border-color: var(--acc); }
@@ -176,7 +199,8 @@
 <header>
   <span class="dot" id="dot"></span>
   <h1>vinylclean</h1>
-  <button class="orgbtn" id="orgBtn" data-i18n="org.btn"></button>
+  <button class="recbadge" id="recBadge" hidden></button>
+  <button class="orgbtn" id="orgBtn">⇅<span class="orgtxt" data-i18n="org.btn"></span></button>
   <div class="lang" id="lang"><button data-v="en">EN</button><button data-v="fr">FR</button></div>
   <div class="info" id="info"></div>
 </header>
@@ -449,6 +473,7 @@
         <p data-i18n="levels.note"></p>
         <h3 class="sub" data-i18n="side.title"></h3>
         <p data-i18n="side.note"></p>
+        <p data-i18n="side.reset"></p>
         <h3 class="sub" data-i18n="ad.title"></h3>
         <p data-i18n="ad.note"></p>
         <p><b data-i18n="ad.armLen"></b> — <span data-i18n="ad.armLen.s"></span></p>
@@ -523,7 +548,7 @@ const I18N = {
     "rec.m.lost": " — warning: a few blocks lost (disk too slow)",
     "rec.m.del_current": "The recording in progress cannot be deleted.", "rec.m.del_fail": "Cannot delete: {0}", "rec.m.del_ok": "Deleted: {0}",
     "recs.title": "My recordings", "recs.empty": "No recordings yet.", "recs.live": "● recording · ",
-    "recs.download": "⬇ Download", "recs.delete": "🗑 Delete", "recs.confirm": "Confirm deletion?",
+    "recs.download": "⬇ Download", "recs.delete": "🗑 Delete", "recs.confirm": "Delete?",
     "ad.title": "Anti-distortion (end of side)", "ad.on.s": "corrects stylus and tonearm",
     "ad.pos": "Stylus position", "ad.auto": "Automatic", "ad.auto.s": "from the stylus drop", "ad.manual": "Manual",
     "ad.side": "⏵ I am dropping the stylus at the start of the side",
@@ -565,16 +590,18 @@ const I18N = {
     "side.a.loud": "Strongly compressed music (DR 7 and less): \u201cloudness war\u201d mastering.",
     "side.note": "Measured on the original sound (turntable after the phono preamp, before any cleaning), from the stylus drop to now. A new side starts by itself when the stylus is dropped after 6 s with the arm raised (no surface noise in the treble; the hum of the raised arm is ignored), or with the “New side” button. DR: published “DR” method (3 s blocks, second highest peak against the loudest 20 %). Loudness: ITU-R BS.1770. Clicks can raise the peaks a little.",
     "rec.fmt": "File format", "rec.flac.s": "lossless, compressed", "rec.wav.s": "uncompressed", "rec.bits": "Bits", "rec.rate": "Sample rate",
-    "rec.max": "Maximum ({0})", "rec.b16": "16 bits (CD, with dither)", "rec.b24": "24 bits", "rec.b32": "32 bits float",
+    "rec.max": "Max · {0}", "rec.b16": "16 bits (CD, with dither)", "rec.b24": "24 bits", "rec.b32": "32 bits float",
     "rec.b32.flac": "32 bits float (WAV only)",
     "rec.fmt.now": "File: {0} · {1} · {2}.", "rec.fmt.max": " Maximum quality: nothing of the card's signal is lost.",
     "rec.fmt.max32": " Maximum quality: every value is kept exactly, even above 0 dBFS.",
     "rec.fmt.16": " 16 bits: smaller file, quality of a CD.", "rec.rate.note": " Changing the sample rate changes that of the card (≈ 1 s of silence).",
     "rec.rate.busy": "(not during a recording)",
-    "org.btn": "⇅ Arrange", "org.help": "Move the cards with ▲ ▼ to put what you use most at the top. The order is kept for every screen.",
+    "org.btn": "Arrange", "org.help": "Move the cards with ▲ ▼ to put what you use most at the top. The order is kept for every screen.",
     "help.title": "Help: what each setting does",
     "rec.fmt.isMax": "(maximum)",
     "rec.help.fmt": "Format: FLAC is lossless and compressed, WAV uncompressed. Bits: “Maximum” keeps everything — FLAC 24 bits (all that the sound card gives), WAV 32-bit float (every value exactly, even above 0 dBFS). 16 bits: quality of a CD, with dither so that quiet passages are not distorted. Sample rate: the recording is made at the rate of the card; choosing another one changes the card's (about 1 s of silence, not during a recording).",
+    "recs.more": "Show the {0} other recordings", "recs.less": "Show fewer",
+    "rec.badge": "REC", "side.reset": "The measurement starts again when you change the phono preamp or its gain.",
     "org.default": "Default order", "org.done": "Done", "org.up": "Up", "org.down": "Down", "org.stats": "Counters", "file.title2": "Clean a file"
   },
   fr: {
@@ -619,7 +646,7 @@ const I18N = {
     "rec.m.lost": " — attention : quelques blocs perdus (disque trop lent)",
     "rec.m.del_current": "On ne peut pas supprimer l'enregistrement en cours.", "rec.m.del_fail": "Suppression impossible : {0}", "rec.m.del_ok": "Supprimé : {0}",
     "recs.title": "Mes enregistrements", "recs.empty": "Aucun enregistrement pour l'instant.", "recs.live": "● en cours · ",
-    "recs.download": "⬇ Télécharger", "recs.delete": "🗑 Supprimer", "recs.confirm": "Confirmer la suppression ?",
+    "recs.download": "⬇ Télécharger", "recs.delete": "🗑 Supprimer", "recs.confirm": "Supprimer ?",
     "ad.title": "Anti-distorsion (fin de face)", "ad.on.s": "corrige la pointe et le bras",
     "ad.pos": "Position de la pointe", "ad.auto": "Automatique", "ad.auto.s": "depuis la pose du diamant", "ad.manual": "Manuelle",
     "ad.side": "⏵ Je pose le diamant au début de la face",
@@ -661,16 +688,18 @@ const I18N = {
     "side.a.loud": "Musique très compressée (DR 7 et moins) : mastering « loudness war ».",
     "side.note": "Mesuré sur le son original (platine après le préampli phono, avant tout nettoyage), de la pose du diamant à maintenant. Une nouvelle face démarre toute seule quand le diamant est reposé après 6 s de bras levé (plus de bruit de sillon dans les aigus ; le ronflement du bras levé est ignoré), ou avec le bouton « Nouvelle face ». DR : méthode « DR » publiée (blocs de 3 s, deuxième plus haute crête face aux 20 % les plus forts). Sonie : ITU-R BS.1770. Les clics peuvent un peu relever les crêtes.",
     "rec.fmt": "Format du fichier", "rec.flac.s": "sans perte, compressé", "rec.wav.s": "non compressé", "rec.bits": "Bits", "rec.rate": "Fréquence",
-    "rec.max": "Maximum ({0})", "rec.b16": "16 bits (CD, avec dither)", "rec.b24": "24 bits", "rec.b32": "32 bits flottant",
+    "rec.max": "Max · {0}", "rec.b16": "16 bits (CD, avec dither)", "rec.b24": "24 bits", "rec.b32": "32 bits flottant",
     "rec.b32.flac": "32 bits flottant (WAV seulement)",
     "rec.fmt.now": "Fichier : {0} · {1} · {2}.", "rec.fmt.max": " Qualité maximale : rien du signal de la carte n'est perdu.",
     "rec.fmt.max32": " Qualité maximale : chaque valeur est gardée exactement, même au-dessus de 0 dBFS.",
     "rec.fmt.16": " 16 bits : fichier plus petit, qualité d'un CD.", "rec.rate.note": " Changer la fréquence change celle de la carte (≈ 1 s de silence).",
     "rec.rate.busy": "(pas pendant un enregistrement)",
-    "org.btn": "⇅ Organiser", "org.help": "Déplace les cartes avec ▲ ▼ pour mettre en haut ce que tu utilises le plus. L'ordre est gardé pour tous les écrans.",
+    "org.btn": "Organiser", "org.help": "Déplace les cartes avec ▲ ▼ pour mettre en haut ce que tu utilises le plus. L'ordre est gardé pour tous les écrans.",
     "help.title": "Aide : ce que fait chaque réglage",
     "rec.fmt.isMax": "(maximum)",
     "rec.help.fmt": "Format : le FLAC est sans perte et compressé, le WAV non compressé. Bits : « Maximum » garde tout — FLAC 24 bits (tout ce que donne la carte son), WAV 32 bits flottant (chaque valeur exactement, même au-dessus de 0 dBFS). 16 bits : qualité d'un CD, avec un dither pour que les passages calmes ne soient pas déformés. Fréquence : l'enregistrement se fait à la fréquence de la carte ; en choisir une autre change celle de la carte (environ 1 s de silence, pas pendant un enregistrement).",
+    "recs.more": "Voir les {0} autres enregistrements", "recs.less": "En voir moins",
+    "rec.badge": "REC", "side.reset": "La mesure repart de zéro quand tu changes le préampli phono ou son gain.",
     "org.default": "Ordre par défaut", "org.done": "Terminé", "org.up": "Monter", "org.down": "Descendre", "org.stats": "Compteurs", "file.title2": "Nettoyer un fichier"
   }
 };
@@ -946,6 +975,9 @@ function recStatus() {
   $("recName").disabled = on;
   for (const b of $("recClean").querySelectorAll("button")) b.disabled = on;
   $("recState").hidden = !on;
+  // Recording in progress: red badge in the top bar (tap: go to the recording card).
+  $("recBadge").hidden = !on;
+  if (on) $("recBadge").textContent = "● " + t("rec.badge") + " " + dur(St.recSec);
   if (on) { $("recTime").textContent = dur(St.recSec); $("recFile").textContent = (St.recName || "") + " · " + t(St.recClean ? "rec.now.clean" : "rec.now.raw"); }
   let n = recMessage(St.recMsg);
   if (on && St.recLost > 0) n = t("rec.lost");
@@ -953,24 +985,37 @@ function recStatus() {
   $("recNote").className = "note warn";
   $("recNote").hidden = !n;
 }
+// One line per recording (name, duration · size · date), small ⬇ and 🗑 buttons;
+// beyond 6 recordings, the others are shown on request.
+let recsAll = false;
 function renderRecs() {
   const ul = $("recList"); ul.innerHTML = "";
-  for (const it of recs.items || []) {
+  const items = recs.items || [], shown = recsAll ? items : items.slice(0, 6);
+  for (const it of shown) {
     const li = document.createElement("li");
     const url = "/download/" + encodeURIComponent(it.name);
-    li.innerHTML = '<div class="nm">' + esc(it.name.replace(/\.flac$/i, "")) + '</div>' +
-      '<div class="meta">' + (it.rec ? t("recs.live") : "") + dur(it.sec) + " · " + size(it.bytes) + " · " + esc(it.date) + '</div>' +
-      '<div class="acts">' + (it.rec ? "" : '<a class="btn small" href="' + url + '" download>' + esc(t("recs.download")) + '</a>' +
-      '<button class="btn small danger">' + esc(t("recs.delete")) + '</button>') + '</div>';
+    const ext = (it.name.match(/\.(flac|wav)$/i) || ["", ""])[1].toUpperCase();
+    li.innerHTML = '<div class="txt"><div class="nm">' + esc(it.name.replace(/\.(flac|wav)$/i, "")) + '</div>' +
+      '<div class="meta">' + (ext ? '<span class="fmt">' + ext + '</span>' : "") + (it.rec ? t("recs.live") : "") +
+      dur(it.sec) + " · " + size(it.bytes) + " · " + esc(it.date) + '</div></div>' +
+      '<div class="acts">' + (it.rec ? "" : '<a class="btn small" href="' + url + '" download title="' + esc(t("recs.download")) + '">⬇</a>' +
+      '<button class="btn small danger" title="' + esc(t("recs.delete")) + '">🗑</button>') + '</div>';
     const del = li.querySelector("button.danger");
     if (del) del.addEventListener("click", () => {
       // Two taps: the first arms, the second (within 4 s) deletes.
       if (!del.classList.contains("confirm")) {
         del.classList.add("confirm"); del.textContent = t("recs.confirm");
-        setTimeout(() => { del.classList.remove("confirm"); del.textContent = t("recs.delete"); }, 4000);
+        setTimeout(() => { del.classList.remove("confirm"); del.textContent = "🗑"; }, 4000);
       } else send({cmd: "rec_delete", file: it.name});
     });
     ul.appendChild(li);
+  }
+  if (items.length > 6) {
+    const b = document.createElement("button");
+    b.className = "btn small recmore";
+    b.textContent = recsAll ? t("recs.less") : t("recs.more", items.length - 6);
+    b.addEventListener("click", () => { recsAll = !recsAll; renderRecs(); });
+    const li = document.createElement("li"); li.appendChild(b); ul.appendChild(li);
   }
   $("recEmpty").hidden = (recs.items || []).length > 0;
   // Free space ≈ remaining time (24-bit stereo FLAC ≈ 60 % of raw).
@@ -980,6 +1025,7 @@ function renderRecs() {
   $("recFree").textContent = recs.free ? t("rec.free", size(recs.free), leftTxt) : "";
   $("recFree").className = "note" + (recs.free && recs.free < 1e9 ? " warn" : "");
 }
+$("recBadge").addEventListener("click", () => { const c = $("recCard"); if (c.closest("details")) c.closest("details").open = true; c.scrollIntoView({behavior: "smooth", block: "start"}); });
 $("recStart").addEventListener("click", () => { send({cmd: "rec_start", name: $("recName").value}); });
 $("recStop").addEventListener("click", () => { send({cmd: "rec_stop"}); });
 $("recName").addEventListener("keydown", e => { if (e.key === "Enter" && !$("recStart").disabled) $("recStart").click(); });
@@ -1132,7 +1178,32 @@ $("orgBtn").addEventListener("click", () => { document.body.classList.toggle("or
 $("orgDone").addEventListener("click", () => { document.body.classList.remove("org"); });
 $("orgDefault").addEventListener("click", () => { S.layout = ""; applyLayout(); send({cmd: "set", layout: ""}); });
 window.addEventListener("resize", () => { if (document.body.classList.contains("org")) orgButtons(); });
+// ---- "?" next to the titles: opens the Help card at the right paragraph ----
+function helpButtons() {
+  const map = [['section[data-blk="sens"] > h2', "sens.title"], ['#lvBox > summary', "levels.title"],
+    ['#lvBox h3[data-i18n="side.title"]', "side.title"], ['section[data-blk="ad"] > h2', "ad.title"],
+    ['#advBox > summary', "adv.title"], ['#advBox h3[data-i18n="phono.title"]', "phono.title"], ['section[data-blk="rec"] > h2', "rec.title"],
+    ['#fileCard > h2', "file.title"]];
+  for (const [sel, key] of map) {
+    const el = document.querySelector(sel);
+    if (!el || el.querySelector(".qhelp")) continue;
+    const b = document.createElement("button");
+    b.className = "qhelp"; b.textContent = "?"; b.type = "button";
+    b.addEventListener("click", e => {
+      e.preventDefault(); e.stopPropagation();   // do not fold / unfold the card
+      const h = document.querySelector('#helpBody h3[data-i18n="' + key + '"]');
+      if (!h) return;
+      $("helpBox").open = true;
+      h.scrollIntoView({behavior: "smooth", block: "center"});
+      h.classList.remove("flash"); void h.offsetWidth; h.classList.add("flash");
+    });
+    el.appendChild(b);
+  }
+}
+// The titles are rewritten when the language changes: the "?" are put back.
+{ const _applyLang = applyLang; applyLang = function () { _applyLang(); helpButtons(); }; }
 applyLang();
+setTimeout(helpButtons, 0);   // the desktop card is added after this script
 connect();
 </script>
 </body>
