@@ -44,6 +44,9 @@ using namespace vc;
 
 static std::atomic<bool> gRun{true};
 static void onSignal(int) { gRun = false; }
+// Automatic recording: the last 5 s are held in memory; when the arm is raised
+// (6 s without groove), they are dropped: about 1 s of silence stays at the end.
+static constexpr double kAutoHoldS = 5.0;
 
 static const unsigned kRates[] = {44100, 48000, 88200, 96000, 176400, 192000};
 
@@ -890,9 +893,12 @@ int main(int argc, char** argv) {
         auto recStop = [&](const std::string& code) {
             if (!rec.recording()) return;
             const std::string e = rec.error();
-            const double sec = rec.seconds();
+            // Automatic stop (arm raised): the silence held back in memory is dropped,
+            // about 1 s of it stays at the end of the file.
+            const bool drop = code == "stop_auto";
+            const double sec = rec.seconds() - (drop ? rec.heldSeconds() : 0.0);
             const uint64_t lost = rec.droppedBlocks();
-            rec.stop();
+            rec.stop(drop);
             char d[32];
             std::snprintf(d, sizeof d, "%d:%02d", int(sec) / 60, int(sec) % 60);
             const std::string msg = code + "|" + (e.empty() ? recName : e) + "|" + d + "|" + (lost ? "1" : "0");
@@ -924,7 +930,8 @@ int main(int argc, char** argv) {
                         const std::string path = uniqueRecPath(recDir, base, wav ? ".wav" : ".flac");
                         sh.recClean = clean;   // before start(): the audio thread then pushes the right signal
                         if (rec.start(path, eng.cfg.rate, std::min(eng.channels, 2), bits, base, err,
-                                      clean ? "Cleaned recording — vinylclean" : "Raw recording (no processing) — vinylclean", wav)) {
+                                      clean ? "Cleaned recording — vinylclean" : "Raw recording (no processing) — vinylclean", wav,
+                                      autoNow ? kAutoHoldS : 0.0)) {
                             recName = path.substr(recDir.size() + 1);
                             std::lock_guard<std::mutex> lk(stMutex); recMsg.clear();
                             if (!quiet) std::printf("\nRecording: %s (%u Hz, %d bits)\n", path.c_str(), eng.cfg.rate, bits);

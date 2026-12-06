@@ -72,7 +72,7 @@ public:
     float hugeScore    = 8.0f;   // above hugeScore × k: click even on an onset
     float bandK        = 1.0f;   // band pre-detector: threshold × k (0 = off)
     float ampK         = 3.0f;   // … and the burst must exceed 3 × the local RMS
-    float comboK       = 1.3f;   // second detector (forward AND backward): threshold × comboK
+    float comboK       = 1.15f;  // second detector (forward AND backward): threshold × comboK (1.3 before 1.11)
     float extendK      = 0.0f;   // tail extension: threshold = extendK × k (0 = off)
     float crackleCap   = 0.06f;  // maximum amplitude removed by the decrackler (−24 dBFS)
     float softBeta     = 2.0f;   // soft repair: margin over the interpolation error
@@ -106,7 +106,7 @@ public:
     bool  stereo       = true;
     float stTwinLo     = 0.1f;   // below this ratio: no twin (single-channel click)
     float stTwinHi     = 0.5f;   // above: clear twin (probably musical)
-    float stLoK        = 0.75f;  // threshold × stLoK without twin
+    float stLoK        = 0.7f;   // threshold × stLoK without twin (0.75 before 1.11)
     float stHiK        = 1.15f;  // threshold × stHiK with twin
     float stFloorK     = 6.0f;   // floor of the lowered threshold (k)
     float monoRho      = 0.95f;  // above this (L/R treble correlation): mono passage, stereo test off
@@ -135,8 +135,9 @@ private:
     void bandCandidates(float k);
     bool standsOut(int s, int e);
     void bigClicks(float k);
-    int bigW_ = 384, bigG_ = 48, bigIso_ = 480;
-    std::vector<double> bigCx_, bigCd_;
+    int bigW_ = 384, bigG_ = 48, bigIso_ = 480, bigNear_ = 576;
+    int burstPre_ = 96;               // next clicks closer than this are bridged first
+    std::vector<double> bigCx_, bigCd_, bigCn_;
 
     void hop(const DeclickParams& prm);
 public:

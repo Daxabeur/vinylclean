@@ -19,11 +19,13 @@
 #include "loudness.h"
 #include "levels.h"
 #include "sidemeter.h"
+#include "drift.h"
 
 #include "http_server.h"
 #include "json.h"
 #include "platform.h"
 #include "recorder.h"
+#include "webview_gtk.h"
 
 #include "index_html.h"
 #include "extra_html.h"
@@ -55,6 +57,9 @@ using vcd::jsonEscape;
 
 static std::atomic<bool> gRun{true};
 static void onSignal(int) { gRun = false; }
+// Automatic recording: the last 5 s are held in memory; when the arm is raised
+// (6 s without groove), they are dropped: about 1 s of silence stays at the end.
+static constexpr double kAutoHoldS = 5.0;
 
 // ---- Shared parameters (web → audio), lock-free (same as vc-live) ----
 struct Shared {
@@ -381,7 +386,23 @@ struct Engine {
     Shared* sh = nullptr;
     ma_context ctx{};
     bool ctxOk = false;
+    bool nullAudio = false;          // --audio-null (tests): virtual cards, no sound
     ma_device dev{};
+    // Two different cards (input ≠ output): two devices, each with its own clock.
+    // The capture callback cleans the sound, resamples it by a few ppm (the
+    // output's speed, measured on the fill of a ring) and puts it in the ring;
+    // the playback callback takes it out. Same method as the Raspberry Pi.
+    bool two = false;
+    ma_device devOut{};
+    vc::DriftResampler drs;
+    vc::DriftControl dctl;
+    std::vector<float> ring, yTmp, dOut;
+    std::vector<float*> dp;
+    size_t ringCap = 0;              // frames
+    std::atomic<uint64_t> ringW{0}, ringR{0};
+    std::atomic<bool> primed{false};
+    double ringTarget = 0;
+    std::atomic<float> driftPpm{0.f};
     std::atomic<bool> open{false};
     std::atomic<bool> lost{false};   // the system stopped the device (unplugged, driver error…)
     Settings cfg;
@@ -400,7 +421,8 @@ struct Engine {
     static constexpr int kMax = 8192;   // largest block processed at once
 
     bool init(std::string& err) {
-        if (ma_context_init(nullptr, 0, nullptr, &ctx) != MA_SUCCESS) { err = "no audio system found"; return false; }
+        const ma_backend nb[] = {ma_backend_null};
+        if (ma_context_init(nullAudio ? nb : nullptr, nullAudio ? 1 : 0, nullptr, &ctx) != MA_SUCCESS) { err = "no audio system found"; return false; }
         ctxOk = true;
         return true;
     }
@@ -423,6 +445,52 @@ struct Engine {
             e->processBlock(x ? x + size_t(off) * 2 : nullptr, y + size_t(off) * 2, m);
             off += ma_uint32(m);
         }
+    }
+    // Two cards: input side.
+    static void captureCb(ma_device* d, void*, const void* in, ma_uint32 n) {
+        vc::DenormalGuard noDenormals;
+        auto* e = static_cast<Engine*>(d->pUserData);
+        const float* x = static_cast<const float*>(in);
+        for (ma_uint32 off = 0; off < n;) {
+            const int m = int(std::min<ma_uint32>(n - off, ma_uint32(kMax)));
+            e->processBlock(x ? x + size_t(off) * 2 : nullptr, e->yTmp.data(), m);
+            e->toRing(m);
+            off += ma_uint32(m);
+        }
+    }
+    void toRing(int m) {
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < m; ++i) pout[size_t(c) * kMax + i] = yTmp[size_t(i) * 2 + c];
+        const int k = drs.process(op.data(), m, dp.data(), 2 * kMax, dctl.step());
+        const uint64_t w = ringW.load(std::memory_order_relaxed), r = ringR.load(std::memory_order_acquire);
+        if (ringCap - size_t(w - r) < size_t(k)) { sh->xruns.fetch_add(1, std::memory_order_relaxed); return; }   // output stopped?
+        for (int i = 0; i < k; ++i) {
+            const size_t q = size_t((w + uint64_t(i)) % ringCap) * 2;
+            ring[q] = dOut[size_t(i)]; ring[q + 1] = dOut[size_t(2 * kMax) + size_t(i)];
+        }
+        ringW.store(w + uint64_t(k), std::memory_order_release);
+        // Frames waiting for the output: the control loop keeps them at the target.
+        const double fill = double(w + uint64_t(k) - ringR.load(std::memory_order_acquire));
+        if (primed.load(std::memory_order_acquire)) {
+            dctl.update(fill, double(m) / rate);
+            driftPpm.store(float(dctl.ppm()), std::memory_order_relaxed);
+        } else if (fill >= ringTarget) primed.store(true, std::memory_order_release);
+    }
+    // Two cards: output side.
+    static void playbackCb(ma_device* d, void* out, const void*, ma_uint32 n) {
+        auto* e = static_cast<Engine*>(d->pUserData);
+        float* y = static_cast<float*>(out);
+        size_t got = 0;
+        if (e->primed.load(std::memory_order_acquire)) {
+            const uint64_t r = e->ringR.load(std::memory_order_relaxed), w = e->ringW.load(std::memory_order_acquire);
+            got = std::min<size_t>(n, size_t(w - r));
+            for (size_t i = 0; i < got; ++i) {
+                const size_t q = size_t((r + i) % e->ringCap) * 2;
+                y[2 * i] = e->ring[q]; y[2 * i + 1] = e->ring[q + 1];
+            }
+            e->ringR.store(r + got, std::memory_order_release);
+            if (got < n) e->sh->xruns.fetch_add(1, std::memory_order_relaxed);   // ran dry
+        }
+        std::fill(y + 2 * got, y + 2 * size_t(n), 0.f);
     }
     void processBlock(const float* x, float* y, int P) {
         Shared* s = sh;
@@ -539,6 +607,45 @@ struct Engine {
         const DevInfo* co = find(plays, want.outDev);
         if (want.inDev != "default" && !ci) { err = "input not found: " + want.inDev; return false; }
         if (want.outDev != "default" && !co) { err = "output not found: " + want.outDev; return false; }
+        two = want.inDev != want.outDev;
+        auto notif = [](const ma_device_notification* n) {
+            auto* e = static_cast<Engine*>(n->pDevice->pUserData);
+            if (n->type == ma_device_notification_type_stopped && e->open) e->lost = true;
+        };
+        if (two) {
+            // Ring: 1 s; target: the output's own buffer + one input period + margin.
+            ringCap = rate;
+            ring.assign(ringCap * 2, 0.f);
+            yTmp.assign(size_t(kMax) * 2, 0.f);
+            dOut.assign(size_t(4 * kMax), 0.f);
+            dp = {&dOut[0], &dOut[size_t(2 * kMax)]};
+            drs.prepare(2, kMax);
+            ringW = 0; ringR = 0; primed = false;
+            ringTarget = double(period) * (std::max(2, want.periods) + 1);
+            dctl.reset(ringTarget, rate);
+            driftPpm = 0.f;
+            ma_device_config ic = ma_device_config_init(ma_device_type_capture);
+            ic.capture.pDeviceID = ci ? &ci->id : nullptr;
+            ic.capture.format = ma_format_f32; ic.capture.channels = 2;
+            ic.sampleRate = rate; ic.periodSizeInFrames = ma_uint32(period); ic.periods = ma_uint32(std::max(2, want.periods));
+            ic.performanceProfile = ma_performance_profile_low_latency;
+            ic.dataCallback = &Engine::captureCb; ic.pUserData = this; ic.notificationCallback = notif;
+            ma_device_config oc = ma_device_config_init(ma_device_type_playback);
+            oc.playback.pDeviceID = co ? &co->id : nullptr;
+            oc.playback.format = ma_format_f32; oc.playback.channels = 2;
+            oc.sampleRate = rate; oc.periodSizeInFrames = ma_uint32(period); oc.periods = ma_uint32(std::max(2, want.periods));
+            oc.performanceProfile = ma_performance_profile_low_latency;
+            oc.noPreSilencedOutputBuffer = MA_TRUE; oc.noClip = MA_TRUE;
+            oc.dataCallback = &Engine::playbackCb; oc.pUserData = this; oc.notificationCallback = notif;
+            if (ma_device_init(&ctx, &ic, &dev) != MA_SUCCESS) { err = "cannot open the sound card at " + std::to_string(rate) + " Hz"; return false; }
+            if (ma_device_init(&ctx, &oc, &devOut) != MA_SUCCESS) { ma_device_uninit(&dev); err = "cannot open the sound card at " + std::to_string(rate) + " Hz"; return false; }
+            lost = false;
+            open = true;
+            if (ma_device_start(&devOut) != MA_SUCCESS || ma_device_start(&dev) != MA_SUCCESS) {
+                open = false; ma_device_uninit(&dev); ma_device_uninit(&devOut); err = "the sound card does not start"; return false;
+            }
+            return true;
+        }
         ma_device_config dc = ma_device_config_init(ma_device_type_duplex);
         dc.capture.pDeviceID = ci ? &ci->id : nullptr;
         dc.capture.format = ma_format_f32;
@@ -554,10 +661,7 @@ struct Engine {
         dc.noClip = MA_TRUE;
         dc.dataCallback = &Engine::callback;
         dc.pUserData = this;
-        dc.notificationCallback = [](const ma_device_notification* n) {
-            auto* e = static_cast<Engine*>(n->pDevice->pUserData);
-            if (n->type == ma_device_notification_type_stopped && e->open) e->lost = true;
-        };
+        dc.notificationCallback = notif;
         if (ma_device_init(&ctx, &dc, &dev) != MA_SUCCESS) { err = "cannot open the sound card at " + std::to_string(rate) + " Hz"; return false; }
         lost = false;
         open = true;   // before start(): a "stopped" notification is only meaningful once running
@@ -565,13 +669,31 @@ struct Engine {
         return true;
     }
     void stop() {
-        if (open) { open = false; ma_device_uninit(&dev); }
+        if (open) { open = false; ma_device_uninit(&dev); if (two) ma_device_uninit(&devOut); }
     }
-    double latencyMs() const { return 1000.0 * (dec.latency() + period * cfg.periods) / rate; }
+    double latencyMs() const { return 1000.0 * (dec.latency() + period * cfg.periods + (two ? ringTarget : 0.0)) / rate; }
     ~Engine() { stop(); if (ctxOk) ma_context_uninit(&ctx); }
 };
 
 // ---- Command line ----
+// Window of the application itself (Linux: WebKitGTK of the system, if present).
+#ifndef _WIN32
+static vcd::GtkWindow gWin;
+static bool openAppWindow(const std::string& url, bool browserOnly, bool appBrowser, const std::string&) {
+    if (browserOnly || appBrowser) return false;
+    // Blank window with some graphics drivers (NVIDIA) and recent WebKitGTK:
+    // the older drawing path works everywhere (the page is light).
+    setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
+    std::string icon;
+    if (const char* d = std::getenv("APPDIR")) icon = std::string(d) + "/vinylclean.png";
+    return gWin.open(url, "vinylclean", icon);
+}
+#else
+struct NoWindow { bool isOpen() const { return false; } bool closed() const { return true; } void close() {} };
+static NoWindow gWin;
+static bool openAppWindow(const std::string&, bool, bool, const std::string&) { return false; }
+#endif
+
 static void usage() {
     std::printf(
         "vinylclean " VC_VERSION " — real-time vinyl cleaning and file cleaning (desktop)\n\n"
@@ -579,25 +701,35 @@ static void usage() {
         "  --port N          first port tried for the control page (default 8090)\n"
         "  --lan             allow other devices of the network (phone) to open the page\n"
         "  --browser         open the page in the default browser instead of an app window\n"
+#ifndef _WIN32
+        "  --app-browser     app window of a Chromium-based browser instead of the WebKitGTK window\n"
+#endif
         "  --no-window       do not open any window (print the address)\n"
         "  --clean IN OUT    clean a WAV/FLAC file without the window (OUT: .wav or .flac),\n"
+        "                    or every WAV/FLAC file of the folder IN into the folder OUT,\n"
         "                    with the saved settings, then quit\n"
-        "  --sens N          (with --clean) sensitivity 0..5\n");
+        "  --sens N          (with --clean) sensitivity 0..5\n"
+        "  --fmt wav|flac    (with --clean of a folder) format of the cleaned files (default: same as each file)\n");
 }
 
 int main(int argc, char** argv) {
     int port = 8090;
-    bool lan = false, browserOnly = false, noWindow = false;
+    bool lan = false, browserOnly = false, noWindow = false, appBrowser = false;
     std::string cleanIn, cleanOut;
     int cleanSens = -1;
+    std::string cleanFmt;
+    bool audioNull = false;          // tests: virtual sound cards (miniaudio "null" backend)
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--port" && i + 1 < argc) port = std::atoi(argv[++i]);
         else if (a == "--lan") lan = true;
         else if (a == "--browser") browserOnly = true;
         else if (a == "--no-window") noWindow = true;
+        else if (a == "--app-browser") appBrowser = true;
         else if (a == "--clean" && i + 2 < argc) { cleanIn = argv[++i]; cleanOut = argv[++i]; }
         else if (a == "--sens" && i + 1 < argc) cleanSens = std::atoi(argv[++i]);
+        else if (a == "--fmt" && i + 1 < argc) cleanFmt = argv[++i];
+        else if (a == "--audio-null") audioNull = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a.rfind("-psn", 0) == 0) continue;
         else { usage(); return 1; }
@@ -617,8 +749,45 @@ int main(int argc, char** argv) {
     if (!cleanIn.empty()) {
         Settings s = st;
         if (cleanSens >= 0) { s.declick = declickIntensityForSens(cleanSens); s.decrackle = decrackleIntensityForSens(cleanSens); }
-        std::string ext = cleanOut.size() > 5 ? cleanOut.substr(cleanOut.size() - 5) : "";
-        for (auto& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
+        auto lowerExt = [](const std::string& n) {
+            const size_t d = n.rfind('.');
+            std::string e = d == std::string::npos ? "" : n.substr(d);
+            for (auto& c : e) c = char(std::tolower(static_cast<unsigned char>(c)));
+            return e;
+        };
+        std::error_code ec;
+        if (std::filesystem::is_directory(vcd::u8(cleanIn), ec)) {
+            // A whole folder: every WAV / FLAC file (not the sub-folders), in name order.
+            std::vector<std::string> files;
+            for (const auto& e : std::filesystem::directory_iterator(vcd::u8(cleanIn), ec)) {
+                if (!e.is_regular_file(ec)) continue;
+                const std::string n = vcd::fromPath(e.path().filename());
+                const std::string x = lowerExt(n);
+                if ((x == ".wav" || x == ".flac") && n[0] != '.') files.push_back(n);
+            }
+            std::sort(files.begin(), files.end());
+            if (files.empty()) { std::fprintf(stderr, "Error: no WAV or FLAC file in %s\n", cleanIn.c_str()); return 1; }
+            std::filesystem::create_directories(vcd::u8(cleanOut), ec);
+            int fails = 0;
+            for (size_t k = 0; k < files.size(); ++k) {
+                const std::string& n = files[k];
+                const std::string fmt = (cleanFmt == "wav" || cleanFmt == "flac") ? cleanFmt : (lowerExt(n) == ".flac" ? "flac" : "wav");
+                const std::string out = vcd::uniqueRecPath(cleanOut, vcd::safeRecName(n.substr(0, n.rfind('.')) + " (clean)"), "." + fmt);
+                CleanResult r; std::string err;
+                std::printf("[%zu/%zu] %s → %s … ", k + 1, files.size(), n.c_str(), out.c_str());
+                std::fflush(stdout);
+                if (!cleanFile(cleanIn + "/" + n, out, fmt, s, nullptr, r, err)) {
+                    std::printf("error: %s\n", err.c_str());
+                    std::filesystem::remove(vcd::u8(out), ec);
+                    ++fails;
+                    continue;
+                }
+                std::printf("%.1f s, %llu clicks, %llu crackles\n", r.seconds, (unsigned long long)r.clicks, (unsigned long long)r.crackles);
+            }
+            std::printf("%zu file(s) cleaned, %d error(s), in %s\n", files.size() - size_t(fails), fails, cleanOut.c_str());
+            return fails ? 1 : 0;
+        }
+        const std::string ext = lowerExt(cleanOut);
         CleanResult r; std::string err;
         const auto t0 = std::chrono::steady_clock::now();
         if (!cleanFile(cleanIn, cleanOut, ext == ".flac" ? "flac" : "wav", s, nullptr, r, err)) { std::fprintf(stderr, "Error: %s\n", err.c_str()); return 1; }
@@ -658,11 +827,13 @@ int main(int argc, char** argv) {
 
     Engine eng;
     eng.sh = &sh;
+    eng.nullAudio = audioNull;
     std::string err;
     if (!eng.init(err)) lastError = err;
 
     // ---- Recording ----
     const std::string recDir = vcd::musicDir();
+    const std::string batchDir = recDir + "/cleaned";   // files cleaned several at a time
     vcd::Recorder rec;
     sh.rec = &rec;
     struct RecCmd { int kind; std::string arg; };
@@ -682,6 +853,7 @@ int main(int argc, char** argv) {
         int state = 0;               // 0 nothing, 1 receiving, 2 cleaning, 3 done, 4 error
         double progress = 0, seconds = 0;
         std::string name, inPath, outPath, outName, fmt, error, inType;
+        bool batch = false;          // several files: each one written to <recordings>/cleaned
         uint64_t clicks = 0, crackles = 0;
         std::thread th;
         std::atomic<bool> cancel{false};
@@ -692,7 +864,8 @@ int main(int argc, char** argv) {
         std::snprintf(b, sizeof b, ",\"state\":%d,\"progress\":%.3f,\"sec\":%.1f,\"clicks\":%llu,\"crackles\":%llu,\"fmt\":\"%s\"}",
                       job.state, job.progress, job.seconds, (unsigned long long)job.clicks, (unsigned long long)job.crackles, job.fmt.c_str());
         return "{\"type\":\"file\",\"name\":\"" + jsonEscape(job.name) + "\",\"out\":\"" + jsonEscape(job.outName) +
-               "\",\"error\":\"" + jsonEscape(job.error) + "\"" + b;
+               "\",\"error\":\"" + jsonEscape(job.error) + "\",\"batch\":" + (job.batch ? "true" : "false") +
+               ",\"outDir\":\"" + jsonEscape(batchDir) + "\"" + b;
     };
 
     // ---- Web page ----
@@ -772,7 +945,7 @@ int main(int argc, char** argv) {
         if (path == "/file/download") return {job.outPath, job.fmt == "flac" ? "audio/flac" : "audio/wav", job.outName};
         return {};
     };
-    cb.upload = [&](const std::string& name, const std::string& fmtIn, uint64_t length,
+    cb.upload = [&](const std::string& name, const std::string& fmtIn, bool batch, uint64_t length,
                     const std::function<size_t(char*, size_t)>& read) -> std::string {
         const size_t dot = name.rfind('.');
         std::string ext = dot == std::string::npos ? "" : name.substr(dot);
@@ -782,7 +955,7 @@ int main(int argc, char** argv) {
             std::lock_guard<std::mutex> lk(job.m);
             if (job.state == 1 || job.state == 2) return "busy";
             if (job.th.joinable()) job.th.join();
-            job.state = 1; job.progress = 0; job.name = name; job.error.clear(); job.outName.clear();
+            job.state = 1; job.progress = 0; job.name = name; job.error.clear(); job.outName.clear(); job.batch = batch;
             job.fmt = (fmtIn == "flac") ? "flac" : "wav";
             job.inPath = tmpDir + "/input" + ext;
             job.inType = ext == ".flac" ? "audio/flac" : "audio/wav";
@@ -809,6 +982,13 @@ int main(int argc, char** argv) {
         std::string base = name.substr(0, name.rfind('.'));
         job.outName = base + " (clean)." + job.fmt;
         job.outPath = tmpDir + "/output." + job.fmt;
+        if (batch) {
+            // Several files: each one goes straight into <recordings>/cleaned (never overwritten).
+            std::error_code ec;
+            std::filesystem::create_directories(vcd::u8(batchDir), ec);
+            job.outPath = vcd::uniqueRecPath(batchDir, vcd::safeRecName(base + " (clean)"), "." + job.fmt);
+            job.outName = job.outPath.substr(batchDir.size() + 1);
+        }
         job.th = std::thread([&job, &wantFile, snap] {
             CleanResult r; std::string e;
             std::string in, out, fmt;
@@ -820,6 +1000,7 @@ int main(int argc, char** argv) {
                 return !job.cancel.load();
             }, r, e);
             std::lock_guard<std::mutex> lk(job.m);
+            if (!ok && job.batch) { std::error_code ec; std::filesystem::remove(vcd::u8(out), ec); }   // no half file left in the folder
             job.state = ok ? 3 : 4; job.error = ok ? "" : e; job.seconds = r.seconds; job.clicks = r.clicks; job.crackles = r.crackles;
             job.progress = ok ? 1.0 : job.progress;
             wantFile = true;
@@ -831,8 +1012,16 @@ int main(int argc, char** argv) {
     for (int p = port; p < port + 20; ++p)
         if (vcd::httpGetLocal(p, "/ping", 300) == "vinylclean\n") {
             const std::string u = "http://127.0.0.1:" + std::to_string(p) + "/";
-            if (!noWindow) vcd::openWindow(u, cfgDir + "/window", browserOnly);
             std::printf("vinylclean is already running: %s\n", u.c_str());
+            std::fflush(stdout);
+            if (!noWindow && !openAppWindow(u, browserOnly, appBrowser, cfgDir)) vcd::openWindow(u, cfgDir + "/window", browserOnly);
+            // A window of our own stays open until it is closed (no sound engine here).
+            // It closes too if the first instance quits.
+            for (int miss = 0, n = 0; gWin.isOpen() && !gWin.closed() && gRun && miss < 4; ++n) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (n % 30 == 29) miss = vcd::httpGetLocal(p, "/ping", 500) == "vinylclean\n" ? 0 : miss + 1;
+            }
+            gWin.close();
             return 0;
         }
     if (!web.start(port, lan, cb, err)) {
@@ -853,7 +1042,9 @@ int main(int argc, char** argv) {
         else lastError = err;
     }
     bool windowOpened = false;
-    if (!noWindow) windowOpened = vcd::openWindow(url, cfgDir + "/window", browserOnly);
+    bool nativeWin = false;
+    if (!noWindow) nativeWin = openAppWindow(url, browserOnly, appBrowser, cfgDir);
+    if (!noWindow) windowOpened = nativeWin || vcd::openWindow(url, cfgDir + "/window", browserOnly);
     if (!noWindow && !windowOpened) std::printf("Open %s in a browser.\n", url.c_str());
 
     SideMeter side;
@@ -869,9 +1060,12 @@ int main(int argc, char** argv) {
     auto recStop = [&](const std::string& code) {
         if (!rec.recording()) return;
         const std::string e = rec.error();
-        const double sec = rec.seconds();
+        // Automatic stop (arm raised): the silence held back in memory is dropped,
+        // about 1 s of it stays at the end of the file.
+        const bool drop = code == "stop_auto";
+        const double sec = rec.seconds() - (drop ? rec.heldSeconds() : 0.0);
         const uint64_t lost = rec.droppedBlocks();
-        rec.stop();
+        rec.stop(drop);
         char d[32];
         std::snprintf(d, sizeof d, "%d:%02d", int(sec) / 60, int(sec) % 60);
         { std::lock_guard<std::mutex> lk(stMutex); recMsg = code + "|" + (e.empty() ? recName : e) + "|" + d + "|" + (lost ? "1" : "0"); }
@@ -883,8 +1077,9 @@ int main(int argc, char** argv) {
         const auto now = std::chrono::steady_clock::now();
 
         // The window was closed: quit (a reload reconnects within 2 s).
+        if (nativeWin && gWin.closed()) break;   // our own window: closed for sure
         if (web.clients() > 0) { everConnected = true; lastClient = now; }
-        else if (windowOpened && everConnected && now - lastClient > std::chrono::seconds(8)) break;   // a recording is stopped and saved below
+        else if (windowOpened && !nativeWin && everConnected && now - lastClient > std::chrono::seconds(8)) break;   // a recording is stopped and saved below
 
         // ---- Recording commands ----
         {
@@ -909,7 +1104,8 @@ int main(int argc, char** argv) {
                         const std::string path = vcd::uniqueRecPath(recDir, base, wav ? ".wav" : ".flac");
                         bool clean; { std::lock_guard<std::mutex> lk(stMutex); clean = st.recClean; }
                         sh.recClean = clean;
-                        if (rec.start(path, eng.rate, 2, bits, base, e, clean ? "Cleaned recording — vinylclean" : "Raw recording (no processing) — vinylclean", wav)) {
+                        if (rec.start(path, eng.rate, 2, bits, base, e, clean ? "Cleaned recording — vinylclean" : "Raw recording (no processing) — vinylclean", wav,
+                                      autoNow ? kAutoHoldS : 0.0)) {
                             recName = path.substr(recDir.size() + 1);
                             std::lock_guard<std::mutex> lk(stMutex); recMsg.clear();
                         }
@@ -1073,6 +1269,7 @@ int main(int argc, char** argv) {
                           (double)sh.adRadius.load(), (double)sh.adTrack.load(), (double)sh.adGroove.load(), (double)sh.adSide.load(),
                           sh.adReady.load() ? "true" : "false");
             std::string full = b;
+            full.insert(full.size() - 1, std::string(",\"driftPpm\":") + ((engineOpen && eng.two) ? std::to_string(std::lround(eng.driftPpm.load() * 10) / 10.0) : std::string("null")));
             auto num = [](double v, const char* f) { char t[32]; if (std::isfinite(v)) std::snprintf(t, sizeof t, f, v); else std::snprintf(t, sizeof t, "null"); return std::string(t); };
             full.insert(full.size() - 1, ",\"bal\":" + num(levels.balanceDb, "%.1f") + ",\"corr\":" + num(levels.correlation, "%.2f") +
                                          ",\"noise\":" + num(levels.noiseDb, "%.0f") + ",\"recClean\":" + (sh.recClean ? "true" : "false"));
@@ -1092,6 +1289,7 @@ int main(int argc, char** argv) {
         if (side.takeFinished(sm)) { sideHist.add(sm); sideHist.save(sidesPath, openHist); }
     }
     // ---- Quit: a recording in progress is stopped and saved (FLAC finalized) ----
+    gWin.close();
     if (rec.recording()) rec.stop();
     job.cancel = true;
     if (job.th.joinable()) job.th.join();

@@ -26,14 +26,17 @@ namespace vcd {
 class Recorder {
 public:
     // capacityFrames: memory reserve (≈ 10 s at 192 kHz by default, 15 MB).
-    explicit Recorder(size_t capacityFrames = 192000 * 10) : cap_(capacityFrames * 2), buf_(capacityFrames * 2, 0) {}
+    // (15 s at 192 kHz: room for the 5 s held back by an automatic recording.)
+    explicit Recorder(size_t capacityFrames = 192000 * 15) : cap_(capacityFrames * 2), buf_(capacityFrames * 2, 0) {}
     ~Recorder() { stop(); }
 
     // ---- Main thread ----
     // Starts recording into `path`. wav = false: FLAC, bits 16 or 24.
     // wav = true: WAV, bits 16, 24 or 32 (32 = 32-bit float).
+    // holdSeconds > 0: the last holdSeconds are kept in memory before being
+    // written, so that stop(true) can drop them (silence after the arm is raised).
     bool start(const std::string& path, unsigned rate, int channels, int bits, const std::string& title, std::string& err,
-               const std::string& comment = "Raw recording (no processing) — vinylclean", bool wav = false) {
+               const std::string& comment = "Raw recording (no processing) — vinylclean", bool wav = false, double holdSeconds = 0.0) {
         stop();
         if (channels < 1 || channels > 2 || (bits != 16 && bits != 24 && !(wav && bits == 32)) || rate < 8000) { err = "unsupported format"; return false; }
         wav_ = wav; float_ = (bits == 32);
@@ -77,6 +80,10 @@ public:
         frames_ = 0; dropped_ = 0;
         { std::lock_guard<std::mutex> lk(m_); error_.clear(); }
         r_.store(w_.load());           // empty ring
+        startW_ = w_.load();
+        hold_ = size_t(std::max(0.0, holdSeconds) * rate) * size_t(channels);
+        if (hold_ > cap_ / 2) hold_ = (cap_ / 2) - (cap_ / 2) % size_t(channels);
+        trim_ = false;
         stopReq_ = false;
         writerDone_ = false;   // before the thread: otherwise the state of the previous file would look like a failure
         active_.store(true, std::memory_order_release);
@@ -85,7 +92,9 @@ public:
     }
 
     // Stops, flushes the reserve, finalizes the file (FLAC header updated). Returns the path.
-    std::string stop() {
+    // dropHeld: the part held back in memory (start(..., holdSeconds)) is dropped.
+    std::string stop(bool dropHeld = false) {
+        trim_ = dropHeld;
         active_.store(false, std::memory_order_release);
         if (th_.joinable()) { stopReq_ = true; th_.join(); }
         freeEncoder();
@@ -95,7 +104,14 @@ public:
 
     bool recording() const { return active_.load(std::memory_order_acquire) || th_.joinable(); }
     const std::string& path() const { return path_; }
-    double seconds() const { return rate_ ? double(frames_.load()) / rate_ : 0.0; }
+    // Length of the part held back in memory (start(..., holdSeconds)), in seconds.
+    double heldSeconds() const {
+        if (!rate_ || !ch_) return 0.0;
+        const uint64_t pend = w_.load() - r_.load();
+        return double(std::min<uint64_t>(pend, hold_) / uint64_t(ch_)) / rate_;
+    }
+    // Duration recorded so far (including what is still in memory).
+    double seconds() const { return (rate_ && ch_) ? double((w_.load() - startW_) / uint64_t(ch_)) / rate_ : 0.0; }
     uint64_t droppedBlocks() const { return dropped_.load(); }
     std::string error() const { std::lock_guard<std::mutex> lk(m_); return error_; }
     // The writer thread stopped by itself (disk full, error): to be called by the main thread.
@@ -145,9 +161,13 @@ private:
             const uint64_t w = w_.load(std::memory_order_acquire);
             uint64_t r = r_.load(std::memory_order_relaxed);
             size_t avail = size_t(w - r);
+            // Held back: the last hold_ samples stay in memory while recording;
+            // at the end, they are written, or dropped (stop(true)).
+            const bool stopping = stopReq_.load();
+            if (!stopping || trim_) avail = avail > hold_ ? avail - hold_ : 0;
             avail -= avail % size_t(ch_);
             if (avail == 0) {
-                if (stopReq_) break;
+                if (stopping) break;   // (snapshot: a stop asked just now is seen at the next turn, nothing is lost)
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
                 continue;
             }
@@ -192,6 +212,9 @@ private:
     std::atomic<uint64_t> w_{0}, r_{0};
     std::atomic<bool> active_{false}, stopReq_{false}, writerDone_{false};
     std::atomic<uint64_t> frames_{0}, dropped_{0};
+    uint64_t startW_ = 0;
+    size_t hold_ = 0;
+    std::atomic<bool> trim_{false};
     int ch_ = 2, bits_ = 24;
     unsigned rate_ = 0;
     float scale_ = 8388608.f;

@@ -60,6 +60,8 @@ void DeclickChannel::prepare(double fs, bool crackle) {
     bigW_ = std::max(32, roundi(8e-3 * fs));
     bigG_ = std::max(4, roundi(1e-3 * fs));
     bigIso_ = std::max(48, roundi(10e-3 * fs));
+    bigNear_ = std::max(48, roundi(12e-3 * fs));
+    burstPre_ = std::max(16, roundi(2e-3 * fs));
     onsetGap_ = std::max(4, roundi(6.0 * r));
     crackle_ = crackle;
     // High-order model for long clicks: order ≤ 96 (2 ms at 48 kHz),
@@ -115,6 +117,7 @@ void DeclickChannel::prepare(double fs, bool crackle) {
     restPre_.assign(B_, 0.f);
     bigCx_.assign(B_ + 1, 0.0);
     bigCd_.assign(B_ + 1, 0.0);
+    bigCn_.assign(B_ + 1, 0.0);
     ef_.assign(B_, 0.f);
     md_.assign(B_, 0.f);
     eb_.assign(B_, 0.f);
@@ -1112,46 +1115,83 @@ void DeclickChannel::bigClicks(float k) {
     const int W = bigW_, g = bigG_;
     const int a0 = 1, a1 = B_;   // the whole input buffer (raw_) is valid
     if (a1 - a0 < 4 * W) return;
-    // cumulated squares of the signal and of its jumps
-    bigCx_[a0] = 0.0; bigCd_[a0] = 0.0;
+    // cumulated squares of the signal and of its jumps (and number of samples counted)
+    bigCx_[a0] = 0.0; bigCd_[a0] = 0.0; bigCn_[a0] = 0.0;
     for (int i = a0; i < a1; ++i) {
         const double v = raw_[i], d = double(raw_[i]) - raw_[i - 1];
         bigCx_[i + 1] = bigCx_[i] + v * v;
         bigCd_[i + 1] = bigCd_[i] + d * d;
+        bigCn_[i + 1] = bigCn_[i] + 1.0;
     }
-    auto sumX = [&](int a, int b) { return bigCx_[b] - bigCx_[a]; };
-    auto sumD = [&](int a, int b) { return bigCd_[b] - bigCd_[a]; };
     const float kd = std::max(bigKdMin, bigKdRel * k);
     const size_t n0 = gaps_.size();
     const int M = std::max(W, bigIso_);
     const int lo = std::max(C0_ - slack_, a0 + M + g + 2), hi = std::min(C0_ + H_, a1 - M - g - 2);
-    for (int n = lo; n < hi; ++n) {
+    // Mean over [a, b) of the squares (only the samples not left out).
+    auto meanX = [&](int a, int b) { const double n = bigCn_[b] - bigCn_[a]; return n > 0 ? (bigCx_[b] - bigCx_[a]) / n : 0.0; };
+    auto meanD = [&](int a, int b) { const double n = bigCn_[b] - bigCn_[a]; return n > 0 ? (bigCd_[b] - bigCd_[a]) / n : 0.0; };
+    auto look = [&](int n, size_t nOld) {
         const float d = std::fabs(raw_[n] - raw_[n - 1]);
         // local maximum of the jumps (± g)
-        if (d <= std::fabs(raw_[n - 1] - raw_[n - 2]) || d < std::fabs(raw_[n + 1] - raw_[n])) continue;
-        const double ed = (sumD(n - W, n - g) + sumD(n + g, n + W)) / (2.0 * (W - g));
-        if (!(d > kd * std::sqrt(ed))) continue;
-        bool isMax = true;
-        for (int j = n - g; j <= n + g && isMax; ++j) if (j != n && std::fabs(raw_[j] - raw_[j - 1]) > d) isMax = false;
-        if (!isMax) continue;
-        const double ex = (sumX(n - W, n - g) + sumX(n + g, n + W)) / (2.0 * (W - g));
+        if (d <= std::fabs(raw_[n - 1] - raw_[n - 2]) || d < std::fabs(raw_[n + 1] - raw_[n])) return -1;
+        const double ed = 0.5 * (meanD(n - W, n - g) + meanD(n + g, n + W));
+        if (!(d > kd * std::sqrt(ed))) return -1;
+        for (int j = n - g; j <= n + g; ++j) if (j != n && std::fabs(raw_[j] - raw_[j - 1]) > d) return -1;
+        const double ex = 0.5 * (meanX(n - W, n - g) + meanX(n + g, n + W));
         float px = 0.f;
         for (int j = n - g / 2; j <= n + g / 2; ++j) px = std::max(px, std::fabs(raw_[j]));
-        if (!(px > bigKx * std::sqrt(ex))) continue;
+        if (!(px > bigKx * std::sqrt(ex))) return -1;
         const int L2 = bigIso_;   // (lo / hi keep these windows inside the buffer)
-        if (sumD(n + g, n + g + L2) > 2.0 * sumD(n - g - L2, n - g)) continue;   // sustained sound after
-        if (twin_ && twinCorr(n) > bigTwinMax) continue;   // the same sound in the other channel: music
+        if (meanD(n + g, n + g + L2) > 2.0 * meanD(n - g - L2, n - g)) return -1;   // sustained sound after
+        if (twin_ && twinCorr(n) > bigTwinMax) return -1;   // the same sound in the other channel: music
         // Extent: where the jumps stay above a quarter of the largest one.
         int s = n - 1, e = n + 1;
         for (int j = n - 1; j > n - lmaxCur_ / 2; --j) if (std::fabs(raw_[j] - raw_[j - 1]) > 0.25f * d) s = j - 1;
         for (int j = n + 1; j < n + lmaxCur_ / 2; ++j) if (std::fabs(raw_[j] - raw_[j - 1]) > 0.25f * d) e = j + 1;
         const int gs = std::max(dS_, s - wPre_), ge = std::min(dE_, e + wPost_);
-        bool skip = gs >= ge || gs < doneUntil_ - lmaxCur_;
-        for (size_t i = 0; i < n0 && !skip; ++i) skip = gs < gaps_[i].e + mergeDist_ && gaps_[i].s < ge + mergeDist_;
-        for (size_t i = n0; i < gaps_.size() && !skip; ++i) skip = gs < gaps_[i].e && gaps_[i].s < ge;
-        if (skip || gaps_.size() >= gaps_.capacity()) continue;
+        if (gs >= ge || gs < doneUntil_ - lmaxCur_) return -1;
+        // Next to a gap already there: that gap is widened to take this click too
+        // (if it stays short enough); inside it: nothing to do.
+        for (size_t i = 0; i < gaps_.size(); ++i) {
+            Gap& o = gaps_[i];
+            if (gs >= o.s && ge <= o.e) return -1;
+            const int dist = i < nOld ? mergeDist_ : 0;
+            if (gs < o.e + dist && o.s < ge + dist) {
+                const int ns = std::min(o.s, gs), ne = std::max(o.e, ge);
+                if (ne - ns > lmaxCur_ + wPre_ + wPost_) return -1;
+                o.s = ns; o.e = ne; o.hf = false;
+                return ge;
+            }
+        }
+        if (gaps_.size() >= gaps_.capacity()) return -1;
         gaps_.push_back({gs, ge, false});
-        n = ge;
+        return ge;
+    };
+    for (int n = lo; n < hi; ++n) { const int ge = look(n, n0); if (ge > n) n = ge; }
+    // Second look, around every click found (pairs of clicks, a few ms apart):
+    // the clicks already found are left out of the statistics, so that one
+    // click does not hide its neighbour.
+    if (!gaps_.empty()) {
+        const size_t n1 = gaps_.size();
+        std::sort(gaps_.begin(), gaps_.end(), [](const Gap& a, const Gap& b) { return a.s < b.s; });
+        size_t gi = 0;
+        for (int i = a0; i < a1; ++i) {
+            while (gi < n1 && gaps_[gi].e <= i) ++gi;
+            const bool out = gi < n1 && i >= gaps_[gi].s;
+            const double v = out ? 0.0 : double(raw_[i]), d = out ? 0.0 : double(raw_[i]) - raw_[i - 1];
+            bigCx_[i + 1] = bigCx_[i] + v * v;
+            bigCd_[i + 1] = bigCd_[i] + d * d;
+            bigCn_[i + 1] = bigCn_[i] + (out ? 0.0 : 1.0);
+        }
+        const int near = bigNear_;
+        for (size_t j = 0; j < n1; ++j) {
+            const int b0 = std::max(lo, gaps_[j].s - near), b1 = std::min(hi, gaps_[j].e + near);
+            for (int n = b0; n < b1; ++n) {
+                if (n >= gaps_[j].s && n < gaps_[j].e) { n = gaps_[j].e - 1; continue; }
+                const int ge = look(n, n1);
+                if (ge > n) n = ge;
+            }
+        }
     }
     if (gaps_.size() > n0) std::sort(gaps_.begin(), gaps_.end(), [](const Gap& a, const Gap& b) { return a.s < b.s; });
 }
@@ -1174,6 +1214,16 @@ void DeclickChannel::hopRepair(const DeclickParams& prm, const DeclickChannel* o
         for (size_t gi = 0; gi < gaps_.size(); ++gi) {
             Gap g = gaps_[gi];
             const int nextStart = (gi + 1 < gaps_.size()) ? gaps_[gi + 1].s : B_;
+            // A burst of clicks close together (light scratch): the next clicks,
+            // still there, would spoil the context of this repair. They are first
+            // bridged by a quick interpolation (redone properly at their turn).
+            if (burstPre_ > 0 && !softRepair_) {
+                for (size_t gj = gi + 1; gj < gaps_.size() && gaps_[gj].s < g.e + burstPre_; ++gj) {
+                    const Gap& h = gaps_[gj];
+                    if (h.s - p_ >= 0 && h.e + p_ <= B_ && h.e - h.s <= static_cast<int>(keep_.size()))
+                        lsar_.solve(rest_.data(), h.s, h.e - h.s, c_.data(), p_);
+                }
+            }
             // Fine repair (the "multiband" setting): reweighted interpolation, which
             // replaces only the part where the click dominates. The gap is first
             // widened a little (the weights keep the original where there is no click).

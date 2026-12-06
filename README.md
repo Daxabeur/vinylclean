@@ -15,7 +15,7 @@ Turntable → (phono preamp) → USB sound card → Pi: vc-live → sound card o
 **Features**
 
 - **Declick** (large clicks) and **decrackle** (small, dense crackles), sensitivity **0 to 5** with a single slider
-  (separate settings available).
+  (separate settings available). After 45 s of music, a **setting suited to the record is suggested** (you stay in charge).
 - **Music protection** (none / normal / maximum): drum hits, plucked notes and periodic sounds are left alone.
 - **Fine repair**: a click is added to the music, so only the part where it dominates is replaced; at its start, in its
   decaying tail and in the bands where the music is louder, the original is kept.
@@ -33,7 +33,8 @@ Turntable → (phono preamp) → USB sound card → Pi: vc-live → sound card o
 - **Two different sound cards** (input on one, output on another): the drift of their clocks is corrected.
 - **One core per channel**: the two channels are processed in parallel (same sound, about 1.7× less time per period).
 - **Bilingual control page** (English / French), synchronized across all open screens.
-- **Desktop version** for Windows (.exe) and Linux (AppImage), with **file cleaning** (WAV / FLAC).
+- **Desktop version** for Windows (.exe) and Linux (AppImage), with **file cleaning** (WAV / FLAC): one file, several
+  files or a whole folder at once.
 
 Original work ("clean-room"): no code from any commercial restoration software was used, decompiled or imitated.
 Only published methods are used; the sources are listed at the end of this document.
@@ -149,6 +150,11 @@ The **Clicks and crackles** slider sets the declicker and the decrackler togethe
 | **4** | Strong. |
 | **5** | Very strong: also removes tiny ticks, at the risk of touching very dense music (distorted guitars). |
 
+**Suggested setting**: after 45 s of music on the current side, a line under the buttons suggests a setting for this
+record, from the number of clicks per second found (about: almost none → 2, a few → 3, many → 4, a lot → 5). It is only
+a suggestion: nothing changes until you press the button next to it (or choose yourself). The measurement starts again
+on a new side and when the sensitivity is changed; time with the arm raised is not counted.
+
 ### Music protection
 
 | Protection | Meaning |
@@ -244,7 +250,8 @@ Or let it work by itself: **Automatic** (one file per side).
    "… Side B" starts. The letter is the first one not used yet in the folder.
 - The detection is the one of the side measurement: the groove always brings a little noise in the treble, a raised
   arm does not (only hum). A gap between two tracks (less than 6 s) does not cut the file.
-- The file ends with about 6 s of silence (the time needed to be sure the arm is raised).
+- The silence after the end of the side is not kept: the program needs 6 s to be sure the arm is raised, but those
+  seconds are held in memory and dropped when the file is saved. About 1 s of silence remains at the end.
 - A side already playing when you choose Automatic is not recorded by itself: press **Record** to record it anyway
   (same automatic name, saved when the arm is raised).
 
@@ -357,6 +364,10 @@ A second detector looks for them the way the ear does: a jump of the signal far 
 not the same jumps in the other channel. On that record, 13 of the 16 are now repaired; on the test benches it adds no
 false detection on clean music.
 
+Two clicks less than 10 ms apart used to hide each other (the second one made the first look like an attack); they are
+now recognized and repaired together. In a burst of clicks (a long scratch), each click is repaired with the click just
+after it already rebuilt, which makes the long scratches about 3 points cleaner on the test benches.
+
 ## Fine repair
 
 A vinyl click is **added** to the music: under the click, the original still carries the music, buried. The plain
@@ -435,7 +446,7 @@ The output is aligned with the input (latency compensated): both files can be co
 
 ## Desktop version (Windows and Linux)
 
-The same cleaning on a computer, with the same control page in its own window, plus a **Clean a file** card.
+The same cleaning on a computer, with the same control page in its own window, plus a **Clean files** card.
 
 **Download** (Releases page of the GitHub repository):
 - **Windows**: `vinylclean-<version>-windows-x64.exe` — a single portable file, nothing to install. Double-click it.
@@ -446,22 +457,34 @@ The same cleaning on a computer, with the same control page in its own window, p
 **Real time**: in "Sound card and quality", choose the input (your sound card) and the output (speakers or headphones).
 Everything else works like on the Pi: sensitivity, protection, built-in phono preamp, anti-distortion, dynamics of the
 side, card order, FLAC / WAV recording (saved in `Music/vinylclean`). Latency is about 60 to 100 ms. Two different
-cards for the input and the output: the clock drift is not corrected on the desktop version (small dropouts possible);
-use the same card for both when you can.
+cards for the input and the output: their clock drift is corrected, like on the Pi (a few milliseconds more latency;
+the measured drift is shown in "Sound card and quality").
 
-**Clean a file**: choose a WAV or FLAC file, the output format (WAV or FLAC), then **Clean**. The current settings are
+**Clean files**: choose a WAV or FLAC file, the output format (WAV or FLAC), then **Clean**. The current settings are
 used (sensitivity, protection, phono preamp, anti-distortion; the file is treated as one side from its start). When it is
 done, listen to **Original / Cleaned** at the same position, then **Download**. A 20-minute side takes about a minute.
 Everything stays on your computer.
+- **Several files or a whole folder**: select several files (or the folder button). They are cleaned one after the other
+  and each one goes straight into the `cleaned` folder next to your recordings (`Music/vinylclean/cleaned`), named
+  "… (clean)", never overwritten. **Cancel** stops after the file in progress.
+- Without the window: `vinylclean --clean INPUT_FOLDER OUTPUT_FOLDER [--fmt wav|flac]` cleans every WAV / FLAC file of
+  a folder (or `--clean IN.wav OUT.wav` for one file).
 
-The page opens in an app window (Edge on Windows, Chromium / Chrome on Linux), or in your default browser. Closing the
-window quits the program (unless a recording is in progress). Options: `--browser` (default browser), `--lan` (open the
-page from a phone on the same network), `--clean IN OUT` (clean a file without the window).
+**The window**: on Linux the page opens in a real window of the program (WebKitGTK, present on most desktops:
+GNOME, Xfce, Cinnamon, MATE…; nothing to install). Without WebKitGTK, and on Windows, it opens in an app window of
+Edge / Chromium / Chrome (no tabs, no address bar), otherwise in your default browser. In the Linux window, to clean a
+whole folder: open it in the file dialog and press Ctrl+A. Closing the window quits the program; a recording in
+progress is stopped and saved first. Options: `--browser` (default browser), `--app-browser` (Linux: Chromium app window
+instead of the program's window), `--lan` (open the page from a phone on the same network), `--clean IN OUT` (see above).
 
 The desktop program uses exactly the same DSP code (`core/`); a WAV cleaned on Windows is bit-identical to the same file
 cleaned by `vc-file` on a PC. Sound input/output: [miniaudio](https://miniaud.io) (WASAPI on Windows, PulseAudio /
 PipeWire / ALSA on Linux). Source code in `desktop/`; `desktop/build.sh` builds both files from Linux. The Raspberry Pi
 version is not affected.
+
+**Automatic builds** (GitHub Actions): every push is compiled and tested (Pi version on x86 and on ARM 64-bit, desktop
+.exe and AppImage). When a release is published on GitHub, the .exe and the AppImage are built and attached to it by
+themselves (`.github/workflows/`).
 
 ---
 
@@ -511,7 +534,8 @@ variables.
 core/       DSP: ar, lsar, declick, decrackle (+ chain), antidist (anti-distortion), riaa.h, presets.h
 tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, drift.h, levels.h, recorder.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h
 web/        index.html (control page, English / French)
-desktop/    Windows / Linux version (vc_desktop.cpp, http_server.*, extra.html, build.sh, packaging/)
+desktop/    Windows / Linux version (vc_desktop.cpp, http_server.*, webview_gtk.h, extra.html, build.sh, packaging/)
+.github/    workflows: tests on every push (ci.yml), .exe + AppImage attached to each release (release.yml)
 tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, page_test_server.cpp, synth.h
 scripts/    install.sh, kiosk-install.sh, systemd services, default options
 cmake/      cross-compilation (PC → Pi), optional

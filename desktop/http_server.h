@@ -29,8 +29,8 @@ public:
         std::function<std::vector<std::string>()> onConnect;                 // messages for a new WebSocket client
         std::function<std::string(const std::string&)> onMessage;            // text message; optional reply
         std::function<ServedFile(const std::string& path)> file;             // any other GET (decoded path)
-        // POST /upload?name=…&fmt=…: `read(buf, n)` returns the bytes read (0 = end/error).
-        std::function<std::string(const std::string& name, const std::string& fmt, uint64_t length,
+        // POST /upload?name=…&fmt=…[&batch=1]: `read(buf, n)` returns the bytes read (0 = end/error).
+        std::function<std::string(const std::string& name, const std::string& fmt, bool batch, uint64_t length,
                                   const std::function<size_t(char*, size_t)>& read)> upload;
     };
     ~HttpServer() { stop(); }

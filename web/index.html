@@ -15,6 +15,7 @@
     --bg: #14161a; --card: #1d2026; --line: #2c3038; --txt: #e8e6e1; --dim: #9a9ea6;
     --acc: #e0a85a; --ok: #6cbf84; --warn: #e0a85a; --bad: #e06a5a;
     --r: 14px; --fs: 16px;
+    color-scheme: dark;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg); color: var(--txt);
@@ -79,6 +80,9 @@
   details summary::after { content: " ▾"; color: var(--dim); }
   .note { color: var(--dim); font-size: 13px; margin: 8px 0 0; }
   .note.warn { color: var(--warn); }
+  .sug { color: var(--dim); font-size: 13px; margin: 8px 0 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .sug.ok { color: var(--ok); }
+  .sug .btn.small { padding: 4px 12px; min-height: 0; width: auto; margin: 0; }
   /* Landscape touchscreen (e.g. 800 × 480): two columns, no scrolling. */
   @media (min-width: 700px) and (orientation: landscape) {
     body { max-width: none; display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; padding: 8px 10px; }
@@ -238,6 +242,7 @@
         <button data-v="0">0</button><button data-v="1">1</button><button data-v="2">2</button>
         <button data-v="3">3</button><button data-v="4">4</button><button data-v="5">5</button>
       </div>
+      <div class="sug" id="sensSug" hidden><span id="sensSugT"></span> <button class="btn small" id="sensSugApply" hidden></button></div>
     </div>
     <div class="row">
       <label data-i18n="sens.protect"></label>
@@ -544,7 +549,10 @@ const I18N = {
     "phono.note.off": "External: your phono preamp already applies the RIAA correction. Choose “Built-in” if the turntable is connected directly to the sound card.",
     "sens.title": "Sensitivity", "sens.both": "Clicks and crackles", "sens.protect": "Music protection",
     "prot.none": "None", "prot.normal": "Normal", "prot.max": "Maximum",
-    "sens.note": "0 = off. 1 to 5: more and more sensitive. Separate declick and decrackle settings: “Advanced settings”. To remove more large clicks: protection “None”.",
+    "sug.wait": "Suggested setting: listening to the record ({0} s left)…", "sug.ok": "✓ Setting {0} suits this record ({1} clicks/s).",
+    "sug.other": "Suggestion for this record: {0} ({1} clicks/s at {2}).", "sug.apply": "Use {0}",
+    "sug.t": "Measured on the music of the current side, from the stylus drop (at least 45 s). It is only a suggestion: your setting stays in charge.",
+    "sens.note": "0 = off. 1 to 5: more and more sensitive. Separate declick and decrackle settings: “Advanced settings”. To remove more large clicks: protection “None”. After 45 s of music, a setting suited to the record is suggested under the buttons (only a suggestion).",
     "levels.title": "Levels", "levels.inL": "Input L", "levels.inR": "Input R", "levels.outL": "Output L", "levels.outR": "Output R",
 "levels.bal": "balance L / R", "levels.corr": "stereo / mono", "levels.noise": "background noise",
     "levels.note": "Balance and stereo are measured on the turntable signal; background noise is the quietest moment between two tracks (state of the record). ",
@@ -652,7 +660,10 @@ const I18N = {
     "phono.note.off": "Externe : ton préampli phono fait déjà la correction RIAA. Choisis « Intégré » si la platine est branchée directement dans la carte son.",
     "sens.title": "Sensibilité", "sens.both": "Clics et craquements", "sens.protect": "Protection de la musique",
     "prot.none": "Aucune", "prot.normal": "Normale", "prot.max": "Maximale",
-    "sens.note": "0 = désactivé. 1 à 5 : de plus en plus sensible. Réglage séparé du déclick et du dé-crackle : « Paramètres avancés ». Pour enlever plus de gros clics : protection « Aucune ».",
+    "sug.wait": "Réglage suggéré : écoute du disque (encore {0} s)…", "sug.ok": "✓ Le réglage {0} convient à ce disque ({1} clics/s).",
+    "sug.other": "Suggestion pour ce disque : {0} ({1} clics/s à {2}).", "sug.apply": "Passer à {0}",
+    "sug.t": "Mesuré sur la musique de la face en cours, depuis la pose du diamant (au moins 45 s). Ce n'est qu'une suggestion : votre réglage reste le maître.",
+    "sens.note": "0 = désactivé. 1 à 5 : de plus en plus sensible. Réglage séparé du déclick et du dé-crackle : « Paramètres avancés ». Pour enlever plus de gros clics : protection « Aucune ». Après 45 s de musique, un réglage adapté au disque est suggéré sous les boutons (simple suggestion).",
     "levels.title": "Niveaux", "levels.inL": "Entrée G", "levels.inR": "Entrée D", "levels.outL": "Sortie G", "levels.outR": "Sortie D",
 "levels.bal": "équilibre G / D", "levels.corr": "stéréo / mono", "levels.noise": "bruit de fond",
     "levels.note": "Équilibre et stéréo sont mesurés sur le signal de la platine ; le bruit de fond est le moment le plus calme entre deux morceaux (état du disque).",
@@ -953,6 +964,40 @@ function sideStatus() {
   $("sideAdvice").textContent = a; $("sideAdvice").className = "advice " + c;
 }
 $("sideNew").addEventListener("click", () => send({cmd: "side_new"}));
+// ---- Suggested sensitivity (a bonus: the manual setting stays in charge) ----
+// Click rate measured on the music of the side at the current sensitivity,
+// brought back to sensitivity 3 (factors measured on a real record), then
+// compared with thresholds. The measurement starts again on a new side, a
+// change of sensitivity or a restart.
+const SG = {sec: 0, clicks: 0, lastSec: null, lastClicks: null, sens: null};
+const SG_F = [0, 0.33, 0.62, 1, 1.36, 1.97], SG_B = [0, 0, 0.5, 3, 8], SG_MIN = 45;
+function sensSuggest() {
+  const s = S.sens, sec = St.sideSec || 0, c = St.clicks || 0;
+  if (!St.running || s !== SG.sens || SG.lastSec == null || sec < SG.lastSec || c < SG.lastClicks) {
+    SG.sec = 0; SG.clicks = 0;
+  } else {
+    const dt = sec - SG.lastSec;
+    if (dt > 0 && dt <= 5 && St.sideArm === false) { SG.sec += dt; SG.clicks += c - SG.lastClicks; }
+  }
+  SG.lastSec = sec; SG.lastClicks = c; SG.sens = s;
+  const box = $("sensSug"), ap = $("sensSugApply");
+  if (!St.running || !(s >= 1 && s <= 5) || sec <= 0) { box.hidden = true; return; }
+  box.hidden = false; box.title = t("sug.t");
+  if (SG.sec < SG_MIN) {
+    $("sensSugT").textContent = t("sug.wait", Math.ceil(SG_MIN - SG.sec)); box.className = "sug"; ap.hidden = true; return;
+  }
+  const r = SG.clicks / SG.sec, r3 = r / SG_F[s];
+  let g = r3 < SG_B[2] ? 2 : r3 < SG_B[3] ? 3 : r3 < SG_B[4] ? 4 : 5;
+  // Hysteresis: next to a threshold, keep the current setting.
+  if (Math.abs(g - s) === 1) { const b = SG_B[Math.min(g, s)]; if (r3 > b * 0.8 && r3 < b * 1.25) g = s; }
+  const rs = fr(r, r < 10 ? 1 : 0);
+  if (g === s) { $("sensSugT").textContent = t("sug.ok", s, rs); box.className = "sug ok"; ap.hidden = true; }
+  else { $("sensSugT").textContent = t("sug.other", g, rs, s); box.className = "sug"; ap.hidden = false; ap.textContent = t("sug.apply", g); ap.dataset.v = g; }
+}
+$("sensSugApply").addEventListener("click", () => {
+  const v = +$("sensSugApply").dataset.v; if (!(v >= 1 && v <= 5)) return;
+  S.sens = v; render(); send({cmd: "set", sens: v}); sensSuggest();
+});
 // ---- History of the sides (each side of at least one minute, newest first) ----
 let sides = [];
 function renderSides() {
@@ -1160,7 +1205,7 @@ function errText(e) {
 function status() {
   if (St.running === undefined) return;
   recStatus(); adStatus();
-  levelsStatus();
+  levelsStatus(); sensSuggest();
   $("sat").classList.toggle("show", !!St.sat);
   $("satPhono").classList.toggle("show", !!St.satPhono);
   let e = errText(St.error || "");

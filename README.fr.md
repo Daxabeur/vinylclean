@@ -15,7 +15,7 @@ Platine → (préampli phono) → carte son USB → Pi : vc-live → sortie de l
 **Fonctions**
 
 - **Déclick** (gros clics) et **dé-crackle** (petits craquements serrés), sensibilité **0 à 5** sur un seul curseur
-  (réglages séparés possibles).
+  (réglages séparés possibles). Après 45 s de musique, un **réglage adapté au disque est suggéré** (tu restes le maître).
 - **Protection de la musique** (aucune / normale / maximale) : frappes de batterie, notes pincées et sons
   périodiques sont épargnés.
 - **Réparation fine** : un clic s'ajoute à la musique, donc seule la part où il domine est remplacée ; à son début, dans
@@ -34,7 +34,8 @@ Platine → (préampli phono) → carte son USB → Pi : vc-live → sortie de l
 - **Deux cartes son différentes** (entrée sur l'une, sortie sur l'autre) : la dérive de leurs horloges est corrigée.
 - **Un cœur par canal** : les deux canaux sont traités en parallèle (même son, environ 1,7 fois moins de temps par période).
 - **Page de réglage bilingue** (anglais / français), synchronisée sur tous les écrans ouverts.
-- **Version de bureau** pour Windows (.exe) et Linux (AppImage), avec **nettoyage de fichiers** (WAV / FLAC).
+- **Version de bureau** pour Windows (.exe) et Linux (AppImage), avec **nettoyage de fichiers** (WAV / FLAC) : un fichier,
+  plusieurs fichiers ou un dossier entier d'un coup.
 
 Création originale (« clean-room ») : aucun code d'un logiciel de restauration commercial n'a été utilisé,
 décompilé ou imité. Seules des méthodes publiées sont utilisées ; les sources sont en fin de document.
@@ -151,6 +152,12 @@ Le curseur **Clics et craquements** règle le déclick et le dé-crackle ensembl
 | **4** | Fort. |
 | **5** | Très fort : enlève aussi les tout petits tics, au risque d'effleurer une musique très dense (guitares saturées). |
 
+**Réglage suggéré** : après 45 s de musique sur la face en cours, une ligne sous les boutons propose un réglage pour ce
+disque, d'après le nombre de clics trouvés par seconde (en gros : presque aucun → 2, quelques-uns → 3, beaucoup → 4,
+énormément → 5). Ce n'est qu'une suggestion : rien ne change tant que tu n'appuies pas sur le bouton à côté (ou que tu ne
+choisis pas toi-même). La mesure repart de zéro à une nouvelle face et quand la sensibilité change ; le temps bras levé
+ne compte pas.
+
 ### Protection de la musique
 
 | Protection | En clair |
@@ -252,7 +259,8 @@ Ou laisse-le faire tout seul : **Automatique** (un fichier par face).
    le diamant : « … Face B » démarre. La lettre est la première pas encore utilisée dans le dossier.
 - La détection est celle de la mesure de la face : le sillon apporte toujours un peu de bruit dans les aigus, un bras
   levé non (seulement du ronflement). Un blanc entre deux morceaux (moins de 6 s) ne coupe pas le fichier.
-- Le fichier finit par environ 6 s de silence (le temps d'être sûr que le bras est levé).
+- Le silence après la fin de la face n'est pas gardé : il faut 6 s au programme pour être sûr que le bras est levé, mais
+  ces secondes sont retenues en mémoire et jetées quand le fichier est enregistré. Il reste environ 1 s de silence à la fin.
 - Une face qui joue déjà quand tu choisis Automatique n'est pas enregistrée toute seule : appuie sur **Enregistrer**
   pour l'enregistrer quand même (même nom automatique, sauvegardé quand le bras est levé).
 
@@ -371,6 +379,11 @@ autour (± 8 ms), une crête d'au moins 5 fois le niveau de la musique, la musiq
 une attaque), et pas les mêmes sauts dans l'autre canal. Sur ce disque, 13 des 16 sont maintenant réparés ; aux bancs
 d'essai, il n'ajoute aucune fausse détection sur de la musique propre.
 
+Deux clics à moins de 10 ms l'un de l'autre se cachaient l'un l'autre (le second faisait passer le premier pour une
+attaque) ; ils sont maintenant reconnus et réparés ensemble. Dans une rafale de clics (une longue rayure), chaque clic
+est réparé avec le clic juste après déjà reconstruit, ce qui rend les longues rayures environ 3 points plus propres aux
+bancs d'essai.
+
 ## Réparation fine
 
 Un clic de vinyle **s'ajoute** à la musique : sous le clic, l'original porte encore la musique, enfouie. L'interpolation
@@ -449,7 +462,7 @@ La sortie est alignée sur l'entrée (latence compensée) : les deux fichiers se
 
 ## Version de bureau (Windows et Linux)
 
-Le même nettoyage sur un ordinateur, avec la même page de réglage dans sa propre fenêtre, plus une carte **Nettoyer un fichier**.
+Le même nettoyage sur un ordinateur, avec la même page de réglage dans sa propre fenêtre, plus une carte **Nettoyer des fichiers**.
 
 **Téléchargement** (page « Releases » du dépôt GitHub) :
 - **Windows** : `vinylclean-<version>-windows-x64.exe` — un seul fichier portable, rien à installer. Double-clic.
@@ -461,22 +474,35 @@ Le même nettoyage sur un ordinateur, avec la même page de réglage dans sa pro
 **Temps réel** : dans « Carte son et qualité », choisis l'entrée (ta carte son) et la sortie (enceintes ou casque). Tout le
 reste fonctionne comme sur le Pi : sensibilité, protection, préampli phono intégré, anti-distorsion, dynamique de la
 face, ordre des cartes, enregistrement FLAC / WAV (dans `Musique/vinylclean`). Latence d'environ 60 à 100 ms. Deux
-cartes différentes pour l'entrée et la sortie : la dérive d'horloge n'est pas corrigée sur la version de bureau (petites
-coupures possibles) ; utilise la même carte pour les deux quand c'est possible.
+cartes différentes pour l'entrée et la sortie : la dérive de leurs horloges est corrigée, comme sur le Pi (quelques
+millisecondes de latence en plus ; la dérive mesurée s'affiche dans « Carte son et qualité »).
 
-**Nettoyer un fichier** : choisis un fichier WAV ou FLAC, le format de sortie (WAV ou FLAC), puis **Nettoyer**. Les réglages
+**Nettoyer des fichiers** : choisis un fichier WAV ou FLAC, le format de sortie (WAV ou FLAC), puis **Nettoyer**. Les réglages
 actuels sont utilisés (sensibilité, protection, préampli phono, anti-distorsion ; le fichier est traité comme une face depuis
 son début). À la fin, écoute **Original / Nettoyé** au même endroit, puis **Télécharger**. Une face de 20 minutes prend environ
 une minute. Tout reste sur ton ordinateur.
+- **Plusieurs fichiers ou un dossier entier** : sélectionne plusieurs fichiers (ou le bouton du dossier). Ils sont nettoyés
+  l'un après l'autre et chacun va directement dans le dossier `cleaned` à côté de tes enregistrements
+  (`Musique/vinylclean/cleaned`), nommé « … (clean) », jamais écrasé. **Annuler** s'arrête après le fichier en cours.
+- Sans fenêtre : `vinylclean --clean DOSSIER_ENTRÉE DOSSIER_SORTIE [--fmt wav|flac]` nettoie tous les fichiers WAV / FLAC
+  d'un dossier (ou `--clean ENTRÉE.wav SORTIE.wav` pour un seul fichier).
 
-La page s'ouvre dans une fenêtre d'application (Edge sous Windows, Chromium / Chrome sous Linux), ou dans ton navigateur par
-défaut. Fermer la fenêtre quitte le programme (sauf pendant un enregistrement). Options : `--browser` (navigateur par défaut),
-`--lan` (ouvrir la page depuis un téléphone du même réseau), `--clean ENTRÉE SORTIE` (nettoyer un fichier sans fenêtre).
+**La fenêtre** : sous Linux, la page s'ouvre dans une vraie fenêtre du programme (WebKitGTK, présent sur la plupart des
+bureaux : GNOME, Xfce, Cinnamon, MATE… ; rien à installer). Sans WebKitGTK, et sous Windows, elle s'ouvre dans une
+fenêtre d'application d'Edge / Chromium / Chrome (sans onglets ni barre d'adresse), sinon dans ton navigateur par défaut.
+Dans la fenêtre Linux, pour nettoyer un dossier entier : ouvre-le dans la fenêtre de choix et fais Ctrl+A. Fermer la
+fenêtre quitte le programme ; un enregistrement en cours est d'abord arrêté et enregistré. Options : `--browser`
+(navigateur par défaut), `--app-browser` (Linux : fenêtre d'application de Chromium au lieu de celle du programme),
+`--lan` (ouvrir la page depuis un téléphone du même réseau), `--clean ENTRÉE SORTIE` (voir plus haut).
 
 Le programme de bureau utilise exactement le même code de traitement (`core/`) ; un WAV nettoyé sous Windows est identique au
 bit près au même fichier nettoyé par `vc-file` sur un PC. Entrée/sortie audio : [miniaudio](https://miniaud.io) (WASAPI sous
 Windows, PulseAudio / PipeWire / ALSA sous Linux). Code dans `desktop/` ; `desktop/build.sh` fabrique les deux fichiers depuis
 Linux. La version Raspberry Pi n'est pas modifiée.
+
+**Compilation automatique** (GitHub Actions) : chaque envoi (push) est compilé et testé (version Pi sur x86 et sur ARM
+64 bits, .exe et AppImage du bureau). Quand une release est publiée sur GitHub, le .exe et l'AppImage sont fabriqués et
+joints tout seuls (`.github/workflows/`).
 
 ---
 
@@ -528,7 +554,8 @@ Le code (commentaires, messages, options) est en anglais ; la page de réglage e
 core/       DSP : ar, lsar, declick, decrackle (+ chaîne), antidist (anti-distorsion), riaa.h, presets.h
 tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, drift.h, levels.h, recorder.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h
 web/        index.html (page de réglage, anglais / français)
-desktop/    version Windows / Linux (vc_desktop.cpp, http_server.*, extra.html, build.sh, packaging/)
+desktop/    version Windows / Linux (vc_desktop.cpp, http_server.*, webview_gtk.h, extra.html, build.sh, packaging/)
+.github/    workflows : tests à chaque envoi (ci.yml), .exe + AppImage joints à chaque release (release.yml)
 tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, page_test_server.cpp, synth.h
 scripts/    install.sh, kiosk-install.sh, services systemd, options par défaut
 cmake/      compilation croisée (PC → Pi), facultatif

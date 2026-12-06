@@ -13,7 +13,10 @@
   <section class="card" id="fileCard" data-blk="file">
     <h2 data-i18n="file.title"></h2>
     <label for="fileIn" data-i18n="file.pick"></label>
-    <input type="file" id="fileIn" accept=".wav,.flac,audio/wav,audio/x-wav,audio/flac,audio/x-flac">
+    <input type="file" id="fileIn" multiple accept=".wav,.flac,audio/wav,audio/x-wav,audio/flac,audio/x-flac">
+    <label for="dirIn" data-i18n="file.pickDir" id="dirInL"></label>
+    <input type="file" id="dirIn" webkitdirectory multiple>
+    <p class="note" data-i18n="file.selAll" id="selAll" hidden></p>
     <div class="row">
       <label data-i18n="file.fmt"></label>
       <div class="seg" id="fileFmt" style="margin-top:6px">
@@ -45,10 +48,14 @@
 (function () {
   // ---- Texts of the desktop version (English / French) ----
   Object.assign(I18N.en, {
-    "file.title": "Clean a file", "file.pick": "WAV or FLAC file", "file.fmt": "Cleaned file format",
+    "file.title": "Clean files", "file.pick": "WAV or FLAC file(s)", "file.pickDir": "…or a whole folder", "file.fmt": "Cleaned file format",
+    "file.batchWork": "File {0} of {1}: {2} — cleaning… {3} %", "file.batchSend": "File {0} of {1}: {2} — loading… {3} %",
+    "file.batchDone": "Done: {0} file(s) cleaned, in the folder {1}", "file.batchErr": " ({0} error(s))",
+    "file.selAll": "A whole folder: open it in the dialog, then Ctrl+A selects all its files.",
+    "file.batchNote": "Several files: each cleaned file goes straight into the folder “cleaned” next to your recordings (never overwritten).",
     "file.go": "Clean", "file.cancel": "Cancel", "file.before": "before", "file.after": "after",
     "file.download": "⬇ Download", "file.new": "Another file",
-    "file.note": "Uses the current settings (sensitivity, protection, phono preamp, anti-distortion); the file is treated as one side from its start. Everything stays on this computer.",
+    "file.note": "Uses the current settings (sensitivity, protection, phono preamp, anti-distortion); each file is treated as one side from its start. Several files, or a whole folder: each cleaned file goes straight into the folder “cleaned” next to your recordings, never overwritten. Everything stays on this computer.",
     "file.none": "Choose a file first.", "file.sending": "Loading the file… {0} %", "file.working": "Cleaning… {0} %",
     "file.done": "Done: {0} — {1} clicks and {2} crackles repaired.", "file.err": "Error: {0}",
     "file.e.no_space": "not enough disk space", "file.e.upload": "the file could not be loaded", "file.e.cancelled": "cancelled",
@@ -60,10 +67,14 @@
     "d.in": "input not found: {0}", "d.out": "output not found: {0}", "d.rate": "invalid sample rate"
   });
   Object.assign(I18N.fr, {
-    "file.title": "Nettoyer un fichier", "file.pick": "Fichier WAV ou FLAC", "file.fmt": "Format du fichier nettoyé",
+    "file.title": "Nettoyer des fichiers", "file.pick": "Fichier(s) WAV ou FLAC", "file.pickDir": "…ou un dossier entier", "file.fmt": "Format des fichiers nettoyés",
+    "file.batchWork": "Fichier {0} sur {1} : {2} — nettoyage… {3} %", "file.batchSend": "Fichier {0} sur {1} : {2} — chargement… {3} %",
+    "file.batchDone": "Terminé : {0} fichier(s) nettoyé(s), dans le dossier {1}", "file.batchErr": " ({0} erreur(s))",
+    "file.selAll": "Un dossier entier : ouvre-le dans la fenêtre de choix, puis Ctrl+A sélectionne tous ses fichiers.",
+    "file.batchNote": "Plusieurs fichiers : chaque fichier nettoyé va directement dans le dossier « cleaned » à côté de tes enregistrements (jamais écrasé).",
     "file.go": "Nettoyer", "file.cancel": "Annuler", "file.before": "avant", "file.after": "après",
     "file.download": "⬇ Télécharger", "file.new": "Autre fichier",
-    "file.note": "Utilise les réglages actuels (sensibilité, protection, préampli phono, anti-distorsion) ; le fichier est traité comme une face, depuis son début. Tout reste sur cet ordinateur.",
+    "file.note": "Utilise les réglages actuels (sensibilité, protection, préampli phono, anti-distorsion) ; chaque fichier est traité comme une face, depuis son début. Plusieurs fichiers, ou un dossier entier : chaque fichier nettoyé va directement dans le dossier « cleaned » à côté de tes enregistrements, jamais écrasé. Tout reste sur cet ordinateur.",
     "file.none": "Choisis d'abord un fichier.", "file.sending": "Chargement du fichier… {0} %", "file.working": "Nettoyage… {0} %",
     "file.done": "Terminé : {0} — {1} clics et {2} craquements réparés.", "file.err": "Erreur : {0}",
     "file.e.no_space": "pas assez de place sur le disque", "file.e.upload": "le fichier n'a pas pu être chargé", "file.e.cancelled": "annulé",
@@ -78,6 +89,12 @@
   // ---- Card placed at the top of the second column ----
   const card = document.getElementById("fileTpl").content.firstElementChild.cloneNode(true);
   document.getElementById("recCard").after(card);   // right after "Recording"
+  // Window of the application on Linux (WebKitGTK): its file dialog cannot pick a
+  // folder, the button is replaced by a tip.
+  if (/vinylclean-window/.test(navigator.userAgent)) {
+    for (const id of ["dirInL", "dirIn"]) card.querySelector("#" + id).hidden = true;
+    card.querySelector("#selAll").hidden = false;
+  }
   // Its explanation goes into the "Help" card with the others.
   {
     const hb = document.getElementById("helpBody"), note = card.querySelector('[data-i18n="file.note"]');
@@ -88,25 +105,34 @@
   }
 
   let F = {state: 0}, sending = -1, side = "c";
+  // Several files: queue sent one after the other (B = {list, i, ok, err, dir}).
+  let B = null;
   let fmt = "wav";
   try { fmt = localStorage.getItem("vc.fileFmt") || "wav"; } catch (e) {}
 
   function fileRender() {
     seg("fileFmt", fmt); seg("fileAB", side);
     const busy = sending >= 0 || F.state === 1 || F.state === 2;
-    $("fileGo").disabled = busy; $("fileIn").disabled = busy;
-    $("fileCancel").hidden = F.state !== 2;
+    const batchBusy = !!(B && B.i < B.list.length);
+    $("fileGo").disabled = busy || batchBusy; $("fileIn").disabled = busy || batchBusy; $("dirIn").disabled = busy || batchBusy;
+    $("fileCancel").hidden = !(F.state === 2 || batchBusy);
     $("fileProg").hidden = !busy;
     const pct = sending >= 0 ? sending : Math.round((F.progress || 0) * 100);
     $("fileBar").style.width = pct + "%";
     let txt = "";
-    if (sending >= 0) txt = t("file.sending", pct);
+    if (B && B.i < B.list.length) {
+      const name = B.list[B.i].name;
+      txt = sending >= 0 ? t("file.batchSend", B.i + 1, B.list.length, name, pct)
+                         : t("file.batchWork", B.i + 1, B.list.length, name, Math.round((F.progress || 0) * 100));
+    } else if (B) {
+      txt = t("file.batchDone", B.ok, B.dir || "cleaned") + (B.err ? t("file.batchErr", B.err) : "");
+    } else if (sending >= 0) txt = t("file.sending", pct);
     else if (F.state === 2) txt = t("file.working", pct);
     else if (F.state === 3) txt = t("file.done", F.out, F.clicks, F.crackles);
     else if (F.state === 4) txt = t("file.err", I18N.en["file.e." + F.error] ? t("file.e." + F.error) : F.error);
     $("fileState").textContent = txt;
-    $("fileState").className = "note" + (F.state === 4 ? " warn" : "");
-    const done = F.state === 3 && sending < 0;
+    $("fileState").className = "note" + ((B ? B.err > 0 && B.i >= B.list.length : F.state === 4) ? " warn" : "");
+    const done = !B && F.state === 3 && sending < 0;
     if (done && $("fileDone").hidden) {
       $("filePlayer").src = side === "o" ? "/file/original" : "/file/cleaned";
       $("fileDl").setAttribute("download", F.out || "");
@@ -128,33 +154,70 @@
     p.addEventListener("loadedmetadata", () => { p.currentTime = at; if (playing) p.play(); }, {once: true});
     fileRender();
   });
-  $("fileGo").addEventListener("click", () => {
-    const f = $("fileIn").files[0];
-    if (!f) { $("fileState").textContent = t("file.none"); return; }
-    $("filePlayer").removeAttribute("src"); $("fileDone").hidden = true;
+  function upload(f, batch) {
     sending = 0; fileRender();
     const x = new XMLHttpRequest();
-    x.open("POST", "/upload?name=" + encodeURIComponent(f.name) + "&fmt=" + fmt);
+    x.open("POST", "/upload?name=" + encodeURIComponent(f.name) + "&fmt=" + fmt + (batch ? "&batch=1" : ""));
     x.upload.onprogress = e => { if (e.lengthComputable) { sending = Math.round(100 * e.loaded / e.total); fileRender(); } };
     x.onloadend = () => {
       sending = -1;
-      if (x.status !== 200) F = {state: 4, error: (x.responseText || "upload").trim() === "busy" ? "busy" : (x.responseText || "upload").trim()};
+      if (x.status !== 200) {
+        F = {state: 4, error: (x.responseText || "upload").trim() === "busy" ? "busy" : (x.responseText || "upload").trim()};
+        if (B) { B.err++; nextInBatch(); return; }
+      }
+      if (B && B.pend) { batchFileDone(B.pend); return; }
       fileRender();
     };
     x.send(f);
+  }
+  function batchFileDone(m) {
+    B.pend = null;
+    if (m.state === 3) B.ok++; else B.err++;
+    B.dir = m.outDir;
+    if (m.state === 4 && m.error === "cancelled") B.list.length = B.i + 1;
+    nextInBatch();
+  }
+  function nextInBatch() {
+    B.i++;
+    if (B.i < B.list.length) upload(B.list[B.i], true);
+    fileRender();
+  }
+  $("fileGo").addEventListener("click", () => {
+    const isAudio = f => /\.(wav|flac)$/i.test(f.name) && f.name[0] !== ".";
+    const list = [...$("fileIn").files, ...$("dirIn").files].filter(isAudio);
+    if (!list.length) { $("fileState").textContent = t("file.none"); return; }
+    $("filePlayer").removeAttribute("src"); $("fileDone").hidden = true;
+    if (list.length === 1) { B = null; upload(list[0], false); return; }
+    list.sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name));
+    B = {list, i: 0, ok: 0, err: 0, dir: ""};
+    upload(list[0], true);
   });
-  $("fileCancel").addEventListener("click", () => send({cmd: "file_cancel"}));
+  $("fileCancel").addEventListener("click", () => {
+    if (B) B.list.length = Math.min(B.list.length, B.i + 1);   // nothing more after the current file
+    send({cmd: "file_cancel"});
+  });
   $("fileNew").addEventListener("click", () => {
     $("filePlayer").pause(); $("filePlayer").removeAttribute("src");
-    $("fileIn").value = ""; send({cmd: "file_clear"});
+    $("fileIn").value = ""; $("dirIn").value = ""; B = null; send({cmd: "file_clear"});
   });
+  $("fileIn").addEventListener("change", () => { if (B && B.i >= B.list.length) { B = null; fileRender(); } });
+  $("dirIn").addEventListener("change", () => { if (B && B.i >= B.list.length) { B = null; fileRender(); } });
 
   // File-cleaning messages: a second connection to the same server.
   (function fileWs() {
     const w = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
     w.onmessage = ev => {
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
-      if (m.type === "file") { F = m; fileRender(); }
+      if (m.type === "file") {
+        F = m;
+        // Several files: the current one is finished → the next one.
+        if (B && B.i < B.list.length && m.batch && m.name === B.list[B.i].name && (m.state === 3 || m.state === 4)) {
+          if (sending >= 0) B.pend = m;   // finished before the end of the sending (tiny file): handled just after
+          else batchFileDone(m);
+          return;
+        }
+        fileRender();
+      }
       else if (m.type === "recs" && m.dir) { recsDir = m.dir; showFolder(); }
     };
     w.onclose = () => setTimeout(fileWs, 1500);

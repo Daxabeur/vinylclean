@@ -1,6 +1,7 @@
 // vinylclean — tests of the FLAC recorder (raw sound).
 #include "recorder.h"
 #include <FLAC/stream_decoder.h>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -103,6 +104,43 @@ int main() {
             ok = ok && readFlac(p, d) && d.s == ref;
         }
         check(ok, "3 recordings in a row: each one complete and bit-identical");
+    }
+
+    std::printf("\n1c. Automatic recording: the end held in memory, dropped on an automatic stop\n");
+    {
+        bool okKeep = true, okDrop = true, okWav = true, okSec = true;
+        for (int k = 0; k < 2; ++k) {
+            Recorder rec;
+            std::string err;
+            const std::string p = dir + "/hold" + std::to_string(k) + ".flac";
+            okKeep = okKeep && rec.start(p, 48000, 2, 24, "hold", err, "test", false, 0.5);
+            auto ref = feed(rec, 2, 24, 48000, 2.0, 60 + k, 256, true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            okSec = okSec && std::fabs(rec.seconds() - 2.0) < 0.01 && std::fabs(rec.heldSeconds() - 0.5) < 0.01;
+            rec.stop(k == 1);
+            Dec d;
+            if (k == 0) okKeep = okKeep && readFlac(p, d) && d.s == ref;   // normal stop: everything is kept
+            else {
+                ref.resize(ref.size() - size_t(0.5 * 48000) * 2);
+                okDrop = readFlac(p, d) && d.s == ref;                         // automatic stop: the last 0.5 s dropped
+            }
+        }
+        {   // the same in WAV
+            Recorder rec;
+            std::string err;
+            const std::string p = dir + "/hold.wav";
+            okWav = rec.start(p, 48000, 2, 16, "hold", err, "test", true, 1.0);
+            feed(rec, 2, 16, 48000, 3.0, 70, 256, true);
+            rec.stop(true);
+            FILE* f = std::fopen(p.c_str(), "rb");
+            long sz = 0;
+            if (f) { std::fseek(f, 0, SEEK_END); sz = std::ftell(f); std::fclose(f); }
+            okWav = okWav && sz > 0 && std::fabs((sz - 200) / (48000.0 * 4) - 2.0) < 0.01;   // ≈ 2 s of data (+ header)
+        }
+        check(okSec, "duration shown includes what is held in memory");
+        check(okKeep, "normal stop: everything written, bit-identical");
+        check(okDrop, "automatic stop: the part held back is dropped, the rest bit-identical");
+        check(okWav, "the same in WAV (3 s recorded, 1 s held back → 2 s)");
     }
 
     std::printf("\n2. Disk too slow: the live sound never waits\n");

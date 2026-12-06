@@ -345,7 +345,7 @@ void HttpServer::serve(intptr_t s) {
             left -= got;
             return got;
         };
-        const std::string r = cb_.upload(queryParam(query, "name"), queryParam(query, "fmt"), len, read);
+        const std::string r = cb_.upload(queryParam(query, "name"), queryParam(query, "fmt"), queryParam(query, "batch") == "1", len, read);
         sendStr(s, r.empty() ? response("200 OK", "text/plain", "ok\n") : response("400 Bad Request", "text/plain; charset=utf-8", r + "\n"));
         closeSock(s);
         return;
