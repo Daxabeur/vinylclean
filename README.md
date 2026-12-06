@@ -17,7 +17,8 @@ Turntable → (phono preamp) → USB sound card → Pi: vc-live → sound card o
 - **Declick** (large clicks) and **decrackle** (small, dense crackles), sensitivity **0 to 5** with a single slider
   (separate settings available).
 - **Music protection** (none / normal / maximum): drum hits, plucked notes and periodic sounds are left alone.
-- **Multiband repair**: only the frequency bands where the click dominates are repaired.
+- **Fine repair**: a click is added to the music, so only the part where it dominates is replaced; at its start, in its
+  decaying tail and in the bands where the music is louder, the original is kept.
 - **Linked stereo channels**: a click on one side only is easier to recognize, and long clicks are rebuilt with
   help from the other channel.
 - **Built-in phono preamp** (digital RIAA correction within ±0.012 dB) for a turntable connected without a preamp.
@@ -107,7 +108,7 @@ vc-bench --rate 48000 --seconds 10
   beyond 6 recordings, "Show the other recordings".
 - **Anti-distortion**: turntable and cartridge settings, tracking-error graph.
 - **Advanced settings**: separate declick / decrackle sensitivities, fine intensities, maximum click length,
-  multiband / full band, linked / separate channels.
+  fine / full repair, linked / separate channels.
 - **Sound card and quality**: input, output and sample rate among what the cards really accept, with the
   estimated load. Changing the card or the rate cuts the sound for about 1 second; if the new configuration
   fails, the previous one is restored automatically.
@@ -161,7 +162,7 @@ The **Clicks and crackles** slider sets the declicker and the decrackler togethe
 - **Declick and decrackle intensity** (0 to 10, in half steps): sensitivities 1 to 5 are precise positions of
   these sliders (declick 2.5 / 4.5 / 6 / 7 / 8; decrackle 2.5 / 4.5 / 6.5 / 7 / 8).
 - **Maximum click length** (0.5 to 5 ms, default 2.5 ms).
-- **Repair**: Multiband (default) or Full band.
+- **Repair**: Fine (default) or Full.
 - **Stereo**: Linked channels (default) or Separate channels.
 
 ### Levels
@@ -344,11 +345,26 @@ Most vinyl clicks touch **only one channel**, while a musical event is almost al
   AR model by weighted least squares;
 - on a **mono** record (identical channels), the stereo test turns itself off.
 
-## Multiband repair
+## Fine repair
 
-The correction of each click is split into 4 bands (< 1 kHz, 1–3, 3–7, > 7 kHz) by zero-phase filters. In each
-band a Wiener gain keeps the repair where the click dominates (usually the treble) and the original sound where the
-music dominates (usually the bass): the music is not re-invented needlessly.
+A vinyl click is **added** to the music: under the click, the original still carries the music, buried. The plain
+interpolation (LSAR) throws all the samples of the zone away and re-invents them; in dense music, over 1–2 ms, that
+guess is only so-so. The fine repair (original work, in the spirit of the "noisy observation" models of Godsill &
+Rayner) keeps what can be kept:
+
+1. The zone is widened a little (0.3 ms before, 0.25 ms after) and interpolated a first time.
+2. The click is estimated sample by sample (original − interpolation). In the widening zones it can only be the
+   decaying continuation of the click found (exponential decay), so the interpolation error of the music is not taken
+   for click.
+3. New interpolation where each sample is pulled towards the original with a weight β·σ²/click²: where the click is
+   strong, plain interpolation; where it is weak (its start, its tail), the original almost as is. Repeated 4 times.
+   For long clicks, the estimate taken from the other channel is combined in the same way.
+4. Safety net: a gentle band gate (4 bands, zero-phase filters) keeps the original in the bands where the music
+   clearly dominates.
+
+On the test bench (synthetic music + real clicks, truth known), at sensitivity 3: about 18 % more audible clicks
+fully removed, a little more crackle removed, and about two times fewer spots where the result is worse than the
+input. The computing cost stays bounded per hop (guaranteed real time).
 
 ---
 
@@ -382,7 +398,7 @@ Stop the service first: `sudo systemctl stop vinylclean-live`, then `vc-live`.
 | `c` / `v` | decrackle only |
 | `p` | protection (none → normal → maximum) |
 | `[` / `]` | maximum click length |
-| `m` | multiband / full band |
+| `m` | fine / full repair |
 | `s` | linked / separate channels |
 | `r` | built-in phono preamp (RIAA) on / off |
 | `d` | anti-distortion on / off |

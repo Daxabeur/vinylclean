@@ -98,6 +98,19 @@ public:
     float monoRho      = 0.95f;  // above this (L/R treble correlation): mono passage, stereo test off
     bool  stOnset      = false;  // protected onset but twinless click: repair the treble (tried: damages hard-panned instruments)
     float jointMinMs   = 0.6f;   // joint interpolation (help from the other channel) above this length
+    // Reweighted repair (original work): a click is ADDED to the music. Where its
+    // estimated amplitude is weak (start, tail), the original still carries the
+    // music: the interpolation is pulled towards it. Weight of a sample =
+    // emBeta × σe² / (estimated click amplitude)², re-estimated emIters times.
+    int   emIters      = 4;
+    float emBeta       = 6.0f;
+    float emMinMs      = 0.0f;   // only for repairs at least this long
+    float emPadMinMs   = 0.0f;   // gaps shorter than this are not widened
+    float emTauMs      = 0.05f;   // decay of the click in the widening zones (0 = not modeled)
+    float emGate       = 0.15f;   // band gate after it (multiple of the music energy; 0 = none)
+    float emGateBass   = 30.0f;   // … × this below 1 kHz (measured: the repairs no longer smear the bass)
+    float emPadPreMs   = 0.3f;   // the gap is widened before / after (the weights keep
+    float emPadPostMs  = 0.25f;   // the original where there is no click)
 
 private:
     struct Gap { int s, e; bool hf = false; };  // hf: repair the treble only (> 3 kHz)
@@ -124,10 +137,13 @@ public:
 private:
     float twinRatio(int n0) const;   // energy of the "twin" in the other channel / its own
     bool  jointInterp(int gs, int L, const double* cc, int order, const DeclickChannel* o);
-    bool multibandGate(int gs, int ge, bool hfOnly);   // false: nothing to remove (original restored)
+    bool multibandGate(int gs, int ge, bool hfOnly, float beta, float bassK = 1.f);   // false: nothing to remove (original restored)
     void zeroPhaseLP(int b, float* x, int n);
     void estimateAR(const float* x);
     int  estimateHighOrder(const float* x, int center, int order);
+    bool reweightedRepair(int gs, int L, int cs, int ce, const double* cc, int order, double lamX);
+    // Cost of the reweighted repair (multiply-adds of its banded Cholesky solves).
+    double emCost(int L, int order) const { return double(emIters) * L * (order + 1.0) * (order + 1.0) * 0.5; }
     void computeErrors(const float* x);
     void detect(float k, const DeclickParams& prm);
     float robustSigma(const float* e);
@@ -149,6 +165,13 @@ private:
     bool softRepair_ = false;
     float extentRel_ = 0.05f;  // threshold relative to the peak to locate start and end
     std::vector<float> keep_;  // original samples of a gap (soft repair)
+    std::vector<double> emLam_;  // reweighted repair: weight of each sample
+    std::vector<float> emAbs_;   // … |original − repair|
+    std::vector<float> emPrior_; // … target of the pull (original, or mixed with the other channel)
+    double jointLam_ = 0.0;      // weight of the other channel's estimate (last joint interpolation)
+    double emBudget_ = 0.0;      // computing budget of the reweighted repairs, per hop
+    float emTau_ = 0.f;
+    int emMin_ = 0, emPadMin_ = 0, emPadPre_ = 0, emPadPost_ = 0;
 
     // Buffers (allocated in prepare).
     std::vector<float> raw_, rest_, scratch_, win_, xw_, ef_, eb_, md_, absbuf_;

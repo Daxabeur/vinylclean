@@ -292,7 +292,7 @@ int main(int argc, char** argv) {
 
 
     // 7) Multiband repair ---------------------------------------------------------------
-    std::printf("\n7. Multiband repair (realistic, 48 kHz, intensity 5)\n");
+    std::printf("\n7. Fine repair (realistic, 48 kHz, intensity 5)\n");
     {
         const double fs = 48000;
         auto clean = synthStereo(fs, size_t(fs * secDetect), kPiano | kBrass | kVoice | kPerc | kSurface, 71);
@@ -343,11 +343,11 @@ int main(int argc, char** argv) {
             }
         }
         const double mOn = median(gOn), mOff = median(gOff);
-        std::printf("   treble (> 3 kHz) of the click removed: median gain %.1f dB (multiband) / %.1f dB (full band)\n", mOn, mOff);
-        std::printf("   bass (< 1 kHz) around the clicks, deviation from the clean music: %.1f dB (multiband) / %.1f dB (full band) / %.1f dB (no repair)\n",
+        std::printf("   treble (> 3 kHz) of the click removed: median gain %.1f dB (fine) / %.1f dB (full)\n", mOn, mOff);
+        std::printf("   bass (< 1 kHz) around the clicks, deviation from the clean music: %.1f dB (fine) / %.1f dB (full) / %.1f dB (no repair)\n",
                     10 * std::log10(lfOn + 1e-30), 10 * std::log10(lfOff + 1e-30), 10 * std::log10(lfIn + 1e-30));
-        check(mOn >= mOff - 3.0, "multiband: the treble of the click is removed almost as well as in full band (≤ 3 dB difference)");
-        // Clean music: multiband can only touch the music less.
+        check(mOn >= mOff - 3.0, "fine repair: the treble of the click is removed at least about as well as the full repair (≤ 3 dB difference)");
+        // Clean music: the fine repair can only touch the music less.
         {
             auto cl = synthStereo(fs, size_t(fs * secClean), kPulse | kSurface, 73);
             DeclickParams q; q.intensity = 5; q.protect = 0;
@@ -356,11 +356,11 @@ int main(int argc, char** argv) {
             auto b = run(fs, 2, cl, q);
             double ea = 0, eb = 0;
             for (size_t i = 0; i < cl.size(); ++i) { ea += double(a[i] - cl[i]) * (a[i] - cl[i]); eb += double(b[i] - cl[i]) * (b[i] - cl[i]); }
-            std::printf("   synth without clicks, protection none: music changed %.1f dB (multiband) / %.1f dB (full band)\n",
+            std::printf("   synth without clicks, protection none: music changed %.1f dB (fine) / %.1f dB (full)\n",
                         10 * std::log10(ea + 1e-30), 10 * std::log10(eb + 1e-30));
-            check(ea <= eb, "multiband: on music without clicks, it damages the music less than full band");
+            check(ea <= eb, "fine repair: on music without clicks, it damages the music less than the full repair");
         }
-        check(allFinite(yOn, 4.f), "multiband: finite and bounded output");
+        check(allFinite(yOn, 4.f), "fine repair: finite and bounded output");
     }
 
     // 8) Stereo --------------------------------------------------------------------------
@@ -436,6 +436,41 @@ int main(int argc, char** argv) {
         check(cOn2 == cOff2, "stereo: at maximum protection, music without clicks identical to the version without stereo");
         check(allFinite(yOn, 4.f), "stereo: finite and bounded output");
     }
+    // 9) Weighted LSAR (fine repair) ------------------------------------------------------
+    std::printf("\n9. Weighted interpolation (fine repair)\n");
+    {
+        const double fs = 48000;
+        auto m = synthStereo(fs, 4096, kPiano | kSurface, 91);
+        std::vector<float> x(4096);
+        for (size_t i = 0; i < x.size(); ++i) x[i] = m[2 * i];
+        // AR model of order 24 on the signal (autocorrelation + Levinson, in double).
+        const int p = 24;
+        std::vector<double> r(p + 1, 0.0), a(p + 1, 0.0), t(p + 1);
+        for (int k = 0; k <= p; ++k) for (size_t i = k; i < x.size(); ++i) r[k] += double(x[i]) * x[i - k];
+        r[0] *= 1.0 + 1e-9;
+        a[0] = 1.0; double err = r[0];
+        for (int i = 1; i <= p; ++i) {
+            double acc = r[i];
+            for (int j = 1; j < i; ++j) acc += a[j] * r[i - j];
+            const double kk = -acc / err;
+            t = a;
+            for (int j = 1; j < i; ++j) a[j] = t[j] + kk * t[i - j];
+            a[i] = kk; err *= 1.0 - kk * kk;
+        }
+        LsarInterpolator ls; ls.prepare(256, 96);
+        const int s0 = 2000, L = 40;
+        std::vector<float> prior(x.begin() + s0, x.begin() + s0 + L), y1 = x, y2 = x, y3 = x;
+        for (int i = 0; i < L; ++i) { y1[s0 + i] += 0.3f; y2[s0 + i] += 0.3f; y3[s0 + i] += 0.3f; }
+        std::vector<double> zero(L, 0.0), huge(L, 1e12);
+        const bool ok1 = ls.solve(y1.data(), s0, L, a.data(), p);
+        const bool ok2 = ls.solveWeighted(y2.data(), s0, L, a.data(), p, prior.data(), zero.data());
+        const bool ok3 = ls.solveWeighted(y3.data(), s0, L, a.data(), p, prior.data(), huge.data());
+        double dev3 = 0.0;
+        for (int i = 0; i < L; ++i) dev3 = std::max(dev3, double(std::fabs(y3[s0 + i] - prior[i])));
+        check(ok1 && ok2 && y1 == y2, "weight 0 everywhere: exactly the plain interpolation");
+        check(ok3 && dev3 < 1e-5, "very large weight: the samples stay on the target (the original)");
+    }
+
     std::printf("\nResult: %d passed, %d failed\n", gPass, gFail);
     return gFail ? 1 : 0;
 }

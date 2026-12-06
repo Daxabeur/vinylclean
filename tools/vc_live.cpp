@@ -565,7 +565,7 @@ static void usage() {
         "  --protect N         music protection: 0 none, 1 normal, 2 maximum\n"
         "  --mode M            repair (default) | removed | bypass\n"
         "  --maxclick MS       maximum click length (0.5 to 5 ms)\n"
-        "  --multiband on|off  multiband repair (default on)\n"
+        "  --multiband on|off  fine repair: only the part where the click dominates is replaced (default on)\n"
         "  --stereo on|off     both channels help each other (default on)\n"
         "  --riaa on|off       built-in phono preamp: turntable connected WITHOUT a preamp (default off)\n"
         "  --phono-gain DB     gain after the RIAA, 0 to 40 dB (default 12)\n"
@@ -588,7 +588,7 @@ static void usage() {
         "  --quiet             no status display\n\n"
         "Keys while listening: + / -  sensitivity (both)   c / v  decrackle sensitivity\n"
         "  1 Bypass (original)  2 Removed (what is removed)  3 Repair (cleaned)\n"
-        "  p protection (none / normal / maximum)   [ / ]  max click   m multiband   s stereo   r RIAA\n"
+        "  p protection (none / normal / maximum)   [ / ]  max click   m fine repair   s stereo   r RIAA\n"
         "  d anti-distortion   n start of side (stylus dropped)   q quit\n");
 }
 
@@ -833,7 +833,7 @@ int main(int argc, char** argv) {
         std::printf("The control page stays available to choose another card.\n");
     } else good = st;
 
-    if (tty) std::printf("Keys: 1/2/3 listening, +/- sensitivity, c/v decrackle only, p protection, [ ] max click, m multiband, s stereo, r RIAA, q quit\n");
+    if (tty) std::printf("Keys: 1/2/3 listening, +/- sensitivity, c/v decrackle only, p protection, [ ] max click, m fine repair, s stereo, r RIAA, q quit\n");
 
     auto lastPrint = std::chrono::steady_clock::now();
     auto lastBcast = lastPrint, lastSave = lastPrint, lastRetry = lastPrint;

@@ -178,6 +178,18 @@ void DeclickChannel::prepare(double fs, bool crackle) {
     tmpH_.assign(pHiMax_, 0.0);
     cH_.assign(pHiMax_ + 1, 0.0);
     lsar_.prepare(lmaxMax_ + wPre_ + wPost_ + 4, pHiMax_);
+    emLam_.assign(lmaxMax_ + wPre_ + wPost_ + 4, 0.0);
+    emAbs_.assign(lmaxMax_ + wPre_ + wPost_ + 4, 0.f);
+    emPrior_.assign(lmaxMax_ + wPre_ + wPost_ + 4, 0.f);
+    emMin_ = std::max(1, roundi(emMinMs * 1e-3 * fs));
+    emPadMin_ = roundi(emPadMinMs * 1e-3 * fs);
+    emTau_ = static_cast<float>(emTauMs * 1e-3 * fs);
+    emPadPre_ = roundi(emPadPreMs * 1e-3 * fs);
+    emPadPost_ = roundi(emPadPostMs * 1e-3 * fs);
+    // Bounded cost (guaranteed real time): per hop (≈ 10.7 ms whatever the rate),
+    // at most ≈ 2.4 million multiply-adds, i.e. as much as the plain interpolations
+    // of half a hop at 48 kHz with the high-order model (a few ms on a Pi 3).
+    emBudget_ = 0.5 * 512.0 * 97.0 * 97.0;
     reset();
 }
 
@@ -732,7 +744,7 @@ void DeclickChannel::zeroPhaseLP(int b, float* x, int n) {
 // after. Where the click dominates (often the treble), the repair is
 // complete; where the music dominates (often the bass), the original is
 // kept: the music is no longer re-invented needlessly.
-bool DeclickChannel::multibandGate(int gs, int ge, bool hfOnly) {
+bool DeclickChannel::multibandGate(int gs, int ge, bool hfOnly, float beta, float bassK) {
     const int L = ge - gs;
     const int nb = std::clamp(L, 32, mbNb_);
     const int pad = mbM_ + 24 + nb;
@@ -765,7 +777,8 @@ bool DeclickChannel::multibandGate(int gs, int ge, bool hfOnly) {
         for (int i = pad - 24 - nb; i < pad - 24; ++i) { const double v = band(mbX_, k, i); eb += v * v; }
         for (int i = pad + L + 24; i < pad + L + 24 + nb; ++i) { const double v = band(mbX_, k, i); eb += v * v; }
         eg /= L; eb /= 2.0 * nb;
-        g[k] = (eg > 0.0) ? static_cast<float>(std::max(0.0, 1.0 - mbBeta * eb / eg)) : 0.f;
+        const double bk = (k == 0) ? beta * bassK : beta;
+        g[k] = (eg > 0.0) ? static_cast<float>(std::max(0.0, 1.0 - bk * eb / eg)) : 0.f;
         if (hfOnly && k < 2) g[k] = 0.f;   // < 3 kHz: the original is kept
         all1 = all1 && g[k] >= 0.999f;
         all0 = all0 && g[k] <= 0.f;
@@ -893,7 +906,60 @@ bool DeclickChannel::jointInterp(int gs, int L, const double* cc, int order, con
         for (int j = 0; j < n; ++j) p += xb_[j] * R[gs + i - K + j];
         xPrior_[i] = static_cast<float>(p);
     }
+    jointLam_ = lambda;
     return lsar_.solve(rest_.data(), gs, L, cc, order, xPrior_.data(), lambda);
+}
+
+// Reweighted repair (original work, in the spirit of the "noisy observation"
+// models of Godsill & Rayner): the click is additive, x = music + click. After
+// the plain interpolation u, the click is estimated by |x − u| (smoothed over
+// ±2 samples). Each sample of the gap then gets a weight λ_i = β σe² / c_i²:
+// where the click is strong, λ ≈ 0 (plain interpolation); where it is weak
+// (the start and the decaying tail of a vinyl click), the original, which still
+// carries the music, is kept almost as is. Repeated emIters times.
+bool DeclickChannel::reweightedRepair(int gs, int L, int cs, int ce, const double* cc, int order, double lamX) {
+    if (L > static_cast<int>(emLam_.size()) || gs - order < 0 || gs + L + order > B_) return false;
+    // Prediction error of the model around the gap (robust: median).
+    int na = 0;
+    const int nMax = static_cast<int>(absbuf_.size());
+    for (int t = std::max(order, gs - 256); t < gs && na < nMax; ++t) {
+        double e = 0.0;
+        for (int k = 0; k <= order; ++k) e += cc[k] * rest_[t - k];
+        absbuf_[na++] = static_cast<float>(std::fabs(e));
+    }
+    for (int t = gs + L + order; t < std::min(B_, gs + L + order + 256) && na < nMax; ++t) {
+        double e = 0.0;
+        for (int k = 0; k <= order; ++k) e += cc[k] * rest_[t - k];
+        absbuf_[na++] = static_cast<float>(std::fabs(e));
+    }
+    if (na < 32) return false;
+    std::nth_element(absbuf_.begin(), absbuf_.begin() + na / 2, absbuf_.begin() + na);
+    const double se = std::max(1.4826 * absbuf_[na / 2], 1e-9);
+    const double se2 = se * se;
+    const float* x = &raw_[gs];
+    for (int it = 0; it < emIters; ++it) {
+        for (int i = 0; i < L; ++i) emAbs_[i] = std::fabs(x[i] - rest_[gs + i]);
+        // Widening zones: the click there can only be the decaying continuation of
+        // the click found (amplitude at the edge × exp(−distance / τ)); |x − u| alone
+        // would also count the interpolation error of dense music as "click".
+        float aL = 0.f, aR = 0.f;
+        for (int i = cs; i < std::min(ce, cs + 4); ++i) aL = std::max(aL, emAbs_[i]);
+        for (int i = std::max(cs, ce - 4); i < ce; ++i) aR = std::max(aR, emAbs_[i]);
+        for (int i = 0; i < L; ++i) {
+            float m = 0.f;
+            for (int j = std::max(0, i - 2); j <= std::min(L - 1, i + 2); ++j) m = std::max(m, emAbs_[j]);
+            if (emTau_ > 0.f && i < cs) m = std::min(m, aL * std::exp(-(cs - i) / emTau_));
+            if (emTau_ > 0.f && i >= ce) m = std::min(m, aR * std::exp(-(i - ce + 1) / emTau_));
+            const double c2 = std::max(double(m) * m, se2);
+            const double w = emBeta * se2 / c2;
+            // With the estimate from the other channel (weight lamX): both pulls
+            // add up, towards their weighted mean.
+            emLam_[i] = w + lamX;
+            emPrior_[i] = (w + lamX > 0.0) ? static_cast<float>((w * x[i] + lamX * xPrior_[i]) / (w + lamX)) : x[i];
+        }
+        if (!lsar_.solveWeighted(rest_.data(), gs, L, cc, order, emPrior_.data(), emLam_.data())) return it > 0;
+    }
+    return true;
 }
 
 void DeclickChannel::hop(const DeclickParams& prm) {
@@ -1008,11 +1074,31 @@ void DeclickChannel::hopRepair(const DeclickParams& prm, const DeclickChannel* o
         // Repair, with a bounded computing budget (guaranteed real time).
         const int budget = H_ / 2;
         int used = 0, count = 0, nLong = 0;
+        double emUsed = 0.0;
         const float* clean = (twoPass && !gaps_.empty()) ? scratch_.data() : rest_.data();
         int prevEnd = 0;
         for (size_t gi = 0; gi < gaps_.size(); ++gi) {
             Gap g = gaps_[gi];
             const int nextStart = (gi + 1 < gaps_.size()) ? gaps_[gi + 1].s : B_;
+            // Fine repair (the "multiband" setting): reweighted interpolation, which
+            // replaces only the part where the click dominates. The gap is first
+            // widened a little (the weights keep the original where there is no click).
+            const int Lcore = g.e - g.s, coreS = g.s, coreE = g.e;
+            bool em = !softRepair_ && !g.hf && mbOn_ && emIters > 0 && Lcore >= emMin_;
+            if (em) {
+                int ns = g.s, ne = g.e;
+                if (Lcore >= emPadMin_) {
+                    ns = std::min(g.s, std::max(g.s - emPadPre_, prevEnd + 1));
+                    ne = std::max(g.e, std::min(g.e + emPadPost_, nextStart - 1));
+                }
+                // Within the computing budget (with the order that will be used), and
+                // room for the model on both sides; otherwise the plain repair.
+                const int Lw = ne - ns;
+                const int ord = (Lw > longGap_ && nLong < maxLongPerHop_) ? std::clamp(3 * Lw, p_, pHiMax_) : p_;
+                em = Lw <= static_cast<int>(emLam_.size()) && ns >= pHiMax_ && ne + pHiMax_ <= B_ &&
+                     emUsed + emCost(Lw, ord) <= emBudget_;
+                if (em) { g.s = ns; g.e = ne; emUsed += emCost(Lw, ord); }
+            }
             int L = g.e - g.s;
             if (count >= maxGaps_ || used + L > budget) { stats_.overBudget++; continue; }
             const double* cc = c_.data();
@@ -1029,7 +1115,7 @@ void DeclickChannel::hopRepair(const DeclickParams& prm, const DeclickChannel* o
             if ((softRepair_ && L <= softMax_) || ((mbOn_ || g.hf) && L <= static_cast<int>(keep_.size())))
                 std::memcpy(keep_.data(), &rest_[g.s], sizeof(float) * L);
             bool solved = false;
-            if (oth && !softRepair_ && !g.hf && L >= jointMin_) {
+            if (oth && !softRepair_ && !g.hf && Lcore >= jointMin_) {
                 bool clear = true;   // the other channel must be healthy at this spot
                 for (const Gap& og2 : oth->gaps_) if (og2.s < g.e + xK_ && g.s - xK_ < og2.e) { clear = false; break; }
                 if (clear && jointInterp(g.s, L, cc, order, oth)) { solved = true; stats_.joint++; }
@@ -1066,6 +1152,15 @@ void DeclickChannel::hopRepair(const DeclickParams& prm, const DeclickChannel* o
                     }
                     L = g.e - g.s;
                 }
+                if (em && !reweightedRepair(g.s, L, coreS - g.s, coreE - g.s, cc, order,
+                                            (solved && g.s == s0 && L == L0) ? jointLam_ : 0.0)) {
+                    // Not possible here: back to the plain repair of the click alone
+                    // (the widening zones get the original back).
+                    for (int i = g.s; i < g.e; ++i) if (i < coreS || i >= coreE) rest_[i] = raw_[i];
+                    if (!lsar_.solve(rest_.data(), coreS, Lcore, cc, order)) std::memcpy(&rest_[coreS], &raw_[coreS], sizeof(float) * Lcore);
+                    em = false;
+                    g.s = coreS; g.e = coreE; L = Lcore;
+                }
                 if (softRepair_ && L <= softMax_) {
                     // Soft (Wiener-type) repair: r = original − interpolation
                     // holds the crackle + the interpolation error. Only the part
@@ -1097,9 +1192,17 @@ void DeclickChannel::hopRepair(const DeclickParams& prm, const DeclickChannel* o
                 }
                 // Multiband (without the tail extension, which changes the gap).
                 if (g.hf) {
-                    if (L > static_cast<int>(keep_.size()) || !multibandGate(g.s, g.e, true)) continue;
+                    if (L > static_cast<int>(keep_.size()) || !multibandGate(g.s, g.e, true, mbBeta)) continue;
                     stats_.hfOnly++;
-                } else if (mbOn_ && g.s == s0 && L == L0 && !multibandGate(g.s, g.e, false)) continue;
+                } else if (em) {
+                    // Safety net: the band gate after the reweighted repair, gentle in
+                    // the treble, strict below 1 kHz: a vinyl click carries little bass,
+                    // and the bass of the music is the hardest part to re-invent.
+                    if (emGate > 0.f && L <= static_cast<int>(keep_.size())) {
+                        std::memcpy(keep_.data(), &raw_[g.s], sizeof(float) * L);
+                        if (!multibandGate(g.s, g.e, false, emGate, emGateBass)) continue;
+                    }
+                } else if (mbOn_ && g.s == s0 && L == L0 && !multibandGate(g.s, g.e, false, mbBeta)) continue;
                 stats_.repaired++;
                 used += L;
                 ++count;

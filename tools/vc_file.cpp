@@ -24,7 +24,7 @@ static void usage() {
         "  --maxclick MS    maximum click length in ms (0.2 .. 5)\n"
         "  --protect N      music protection: 0 none, 1 normal, 2 maximum\n"
         "  --pitch on|off   protection of onsets and periodic sounds (default on)\n"
-        "  --multiband on|off  multiband repair (default on)\n"
+        "  --multiband on|off  fine repair: only the part where the click dominates is replaced (default on)\n"
         "  --stereo on|off  use the other channel: detection and long clicks (default on)\n"
         "  --riaa           apply the RIAA correction (file recorded WITHOUT a phono preamp)\n"
         "  --phono-gain DB  gain after the RIAA (default 0)\n"

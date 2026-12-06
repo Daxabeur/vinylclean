@@ -18,7 +18,8 @@ Platine → (préampli phono) → carte son USB → Pi : vc-live → sortie de l
   (réglages séparés possibles).
 - **Protection de la musique** (aucune / normale / maximale) : frappes de batterie, notes pincées et sons
   périodiques sont épargnés.
-- **Réparation multibande** : seules les bandes de fréquences où le clic domine sont réparées.
+- **Réparation fine** : un clic s'ajoute à la musique, donc seule la part où il domine est remplacée ; à son début, dans
+  sa queue qui s'éteint et dans les bandes où la musique est plus forte, l'original est gardé.
 - **Canaux stéréo liés** : un clic d'un seul côté est plus facile à reconnaître, et les longs clics sont
   reconstruits avec l'aide de l'autre canal.
 - **Préampli phono intégré** (correction RIAA numérique à ±0,012 dB) pour une platine branchée sans préampli.
@@ -109,7 +110,7 @@ vc-bench --rate 48000 --seconds 10
   supprimer (deux appuis) ; au-delà de 6 enregistrements, « Voir les autres enregistrements ».
 - **Anti-distorsion** : réglages de la platine et de la cellule, courbe de l'erreur d'angle.
 - **Paramètres avancés** : sensibilités séparées du déclick et du dé-crackle, intensités fines, longueur max d'un
-  clic, multibande / pleine bande, canaux liés / séparés.
+  clic, réparation fine / complète, canaux liés / séparés.
 - **Carte son et qualité** : entrée, sortie et fréquence d'échantillonnage parmi ce que les cartes acceptent
   vraiment, avec la charge estimée. Changer de carte ou de fréquence coupe le son environ 1 seconde ; si la nouvelle
   configuration échoue, l'ancienne est rétablie toute seule.
@@ -163,7 +164,7 @@ Le curseur **Clics et craquements** règle le déclick et le dé-crackle ensembl
 - **Intensité du déclick et du dé-crackle** (0 à 10, par demi-cran) : les sensibilités 1 à 5 sont des positions
   précises de ces curseurs (déclick 2,5 / 4,5 / 6 / 7 / 8 ; dé-crackle 2,5 / 4,5 / 6,5 / 7 / 8).
 - **Longueur max d'un clic** (0,5 à 5 ms, défaut 2,5 ms).
-- **Réparation** : Multibande (défaut) ou Pleine bande.
+- **Réparation** : Fine (défaut) ou Complète.
 - **Stéréo** : Canaux liés (défaut) ou Canaux séparés.
 
 ### Niveaux
@@ -358,11 +359,26 @@ dans les deux (à ±1 ms près, micros espacés). vinylclean s'en sert :
   AR par moindres carrés pondérés ;
 - sur un disque **mono** (canaux identiques), le test stéréo se coupe tout seul.
 
-## Réparation multibande
+## Réparation fine
 
-La correction de chaque clic est découpée en 4 bandes (< 1 kHz, 1–3, 3–7, > 7 kHz) par des filtres à phase nulle. Dans
-chaque bande, un gain de Wiener garde la réparation là où le clic domine (souvent les aigus) et le son d'origine là où
-la musique domine (souvent les graves) : la musique n'est pas réinventée inutilement.
+Un clic de vinyle **s'ajoute** à la musique : sous le clic, l'original porte encore la musique, enfouie. L'interpolation
+simple (LSAR) jette tous les échantillons de la zone et les réinvente ; dans une musique dense, sur 1–2 ms, ce n'est
+qu'à moitié juste. La réparation fine (travail original, dans l'esprit des modèles « à observation bruitée » de Godsill
+& Rayner) garde ce qui peut l'être :
+
+1. La zone est un peu élargie (0,3 ms avant, 0,25 ms après) et interpolée une première fois.
+2. Le clic est estimé échantillon par échantillon (original − interpolation). Dans les zones d'élargissement, il ne peut
+   être que la suite qui s'éteint du clic trouvé (décroissance exponentielle) : l'erreur d'interpolation de la musique
+   n'est pas prise pour du clic.
+3. Nouvelle interpolation où chaque échantillon est tiré vers l'original avec un poids β·σ²/clic² : là où le clic est
+   fort, interpolation pure ; là où il est faible (son début, sa queue), l'original presque tel quel. Répété 4 fois.
+   Pour les longs clics, l'estimation tirée de l'autre canal est combinée de la même façon.
+4. Filet de sécurité : une porte douce par bandes (4 bandes, filtres à phase nulle) garde l'original dans les bandes où
+   la musique domine nettement.
+
+Au banc d'essai (musiques synthétiques + vrais clics, vérité connue), à la sensibilité 3 : environ 18 % de clics
+audibles entièrement enlevés en plus, un peu plus de craquements enlevés, et environ deux fois moins d'endroits où le
+résultat est pire que l'entrée. Le coût de calcul reste borné à chaque saut (temps réel garanti).
 
 ---
 
@@ -396,7 +412,7 @@ Arrête d'abord le service : `sudo systemctl stop vinylclean-live`, puis `vc-liv
 | `c` / `v` | dé-crackle seul |
 | `p` | protection (aucune → normale → maximale) |
 | `[` / `]` | longueur max d'un clic |
-| `m` | multibande / pleine bande |
+| `m` | réparation fine / complète |
 | `s` | canaux liés / séparés |
 | `r` | préampli phono intégré (RIAA) oui / non |
 | `d` | anti-distorsion oui / non |

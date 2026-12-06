@@ -23,8 +23,13 @@ public:
     // Variant with a prior estimate "prior" (len values) of weight
     // lambda: minimizes Σ e² + λ Σ (u − prior)².
     bool solve(float* x, int start, int len, const double* c, int p, const float* prior, double lambda);
+    // Variant with one weight per sample: minimizes Σ e² + Σ lam[i] (u_i − prior_i)².
+    // A large weight keeps the sample close to the prior (the original, where the
+    // click is weak); a weight of 0 is the plain interpolation.
+    bool solveWeighted(float* x, int start, int len, const double* c, int p, const float* prior, const double* lam);
 
 private:
+    bool solveImpl(float* x, int start, int len, const double* c, int p, const float* prior, double lambda, const double* lam);
     int maxGap_ = 0, maxOrder_ = 0;
     std::vector<double> rc_;   // autocorrelation of filter c
     std::vector<double> xt_;   // context with the gap set to zero

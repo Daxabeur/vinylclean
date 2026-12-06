@@ -27,6 +27,14 @@ bool LsarInterpolator::solve(float* x, int start, int len, const double* c, int 
 }
 
 bool LsarInterpolator::solve(float* x, int start, int len, const double* c, int p, const float* prior, double lambda) {
+    return solveImpl(x, start, len, c, p, prior, lambda, nullptr);
+}
+
+bool LsarInterpolator::solveWeighted(float* x, int start, int len, const double* c, int p, const float* prior, const double* lam) {
+    return solveImpl(x, start, len, c, p, prior, 0.0, lam);
+}
+
+bool LsarInterpolator::solveImpl(float* x, int start, int len, const double* c, int p, const float* prior, double lambda, const double* lam) {
     if (len <= 0 || len > maxGap_ || p < 0 || p > maxOrder_) return false;
     const int w = p + 1;
 
@@ -55,7 +63,7 @@ bool LsarInterpolator::solve(float* x, int start, int len, const double* c, int 
     for (int i = 0; i < len; ++i) {
         double s = 0.0;
         for (int j = 0; j <= p; ++j) s += c[j] * ek_[i + j];
-        b_[i] = -s + (prior ? lambda * prior[i] : 0.0);
+        b_[i] = -s + (prior ? (lam ? lam[i] : lambda) * prior[i] : 0.0);
     }
 
     // 5) Banded Cholesky: T = L L^T. chol_[i*w + d] = L[i][i-d].
@@ -64,7 +72,7 @@ bool LsarInterpolator::solve(float* x, int start, int len, const double* c, int 
         const int j0 = std::max(0, i - p);
         for (int j = j0; j <= i; ++j) {
             double s = rc_[i - j];
-            if (i == j) s += diagLoad + (prior ? lambda : 0.0);
+            if (i == j) s += diagLoad + (prior ? (lam ? lam[i] : lambda) : 0.0);
             const int k0 = std::max(j0, j - p);
             for (int k = k0; k < j; ++k)
                 s -= chol_[i * w + (i - k)] * chol_[j * w + (j - k)];
