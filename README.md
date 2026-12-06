@@ -344,6 +344,18 @@ Most vinyl clicks touch **only one channel**, while a musical event is almost al
 - **long clicks** (≥ 0.6 ms) are rebuilt with a cross predictor learned from the other channel, combined with the
   AR model by weighted least squares;
 - on a **mono** record (identical channels), the stereo test turns itself off.
+- a weakly detected event whose jumps are **the same in both channels** (a drum of the mix, or its copy) and whose
+  repair would change the sound by more than the level of the music around is left as is (at sensitivity 5, drum hits
+  of dense mixes used to be "repaired").
+
+## Obvious big clicks
+
+In a loud, dense passage the AR model predicts the music badly, so even a click 5 to 10 times higher than the music
+only reaches a modest score: on a real record, about fifteen such obvious clicks (4 minutes, sensitivity 3) were left.
+A second detector looks for them the way the ear does: a jump of the signal far above the jumps of the music around
+(± 8 ms), a peak at least 5 times the level of the music, the music back to its level just after (not an attack), and
+not the same jumps in the other channel. On that record, 13 of the 16 are now repaired; on the test benches it adds no
+false detection on clean music.
 
 ## Fine repair
 
@@ -476,7 +488,8 @@ version is not affected.
 **Declick**: autoregressive (AR) model of order 24 of the music, re-estimated every 10.7 ms. Two detectors (the
 matched filter, and the forward + backward error), plus a band pre-detector that keeps large clicks out of the model
 estimation. Local dynamic threshold, isolation test, protection of attacks and periodic sounds (3 levels), two
-passes, then **LSAR** interpolation (higher order for long clicks).
+passes, a third detector for obvious big clicks (by their size), then the **fine repair** (reweighted LSAR
+interpolation, higher order for long clicks).
 
 **Decrackle**: the same engine with a "crackle" profile: repairs ≤ 0.5 ms, soft Wiener-type repair (only the part
 that exceeds the expected interpolation error is removed), capped amplitude.

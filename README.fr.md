@@ -358,6 +358,18 @@ dans les deux (à ±1 ms près, micros espacés). vinylclean s'en sert :
 - les **longs clics** (≥ 0,6 ms) sont reconstruits avec un prédicteur croisé appris sur l'autre canal, combiné au modèle
   AR par moindres carrés pondérés ;
 - sur un disque **mono** (canaux identiques), le test stéréo se coupe tout seul.
+- un événement faiblement détecté dont les sauts sont **les mêmes dans les deux canaux** (une batterie du mixage, ou
+  sa copie) et dont la réparation changerait le son de plus que le niveau de la musique autour est laissé tel quel (à
+  la sensibilité 5, des coups de batterie de mixages denses étaient « réparés »).
+
+## Gros clics évidents
+
+Dans un passage fort et dense, le modèle AR prédit mal la musique : même un clic 5 à 10 fois plus haut que la musique
+n'obtient qu'un score modeste. Sur un vrai disque, une quinzaine de ces clics évidents (4 minutes, sensibilité 3)
+restaient. Un deuxième détecteur les cherche comme l'oreille : un saut du signal bien au-dessus des sauts de la musique
+autour (± 8 ms), une crête d'au moins 5 fois le niveau de la musique, la musique revenue à son niveau juste après (pas
+une attaque), et pas les mêmes sauts dans l'autre canal. Sur ce disque, 13 des 16 sont maintenant réparés ; aux bancs
+d'essai, il n'ajoute aucune fausse détection sur de la musique propre.
 
 ## Réparation fine
 
@@ -491,7 +503,8 @@ Linux. La version Raspberry Pi n'est pas modifiée.
 **Déclick** : modèle autorégressif (AR) d'ordre 24 de la musique, ré-estimé toutes les 10,7 ms. Deux détecteurs (le
 filtre adapté, et l'erreur avant + arrière), plus un pré-détecteur par bandes qui écarte les gros clics de l'estimation
 du modèle. Seuil dynamique local, test d'isolement, protection des attaques et des sons périodiques (3 niveaux), deux
-passes, puis interpolation **LSAR** (ordre plus élevé pour les longs clics).
+passes, un troisième détecteur pour les gros clics évidents (par leur taille), puis la **réparation fine**
+(interpolation LSAR repondérée, ordre plus élevé pour les longs clics).
 
 **Dé-crackle** : le même moteur en profil « craquements » : réparations ≤ 0,5 ms, réparation douce de type Wiener (on
 ne retire que la part qui dépasse l'erreur attendue de l'interpolation), amplitude plafonnée.

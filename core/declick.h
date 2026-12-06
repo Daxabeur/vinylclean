@@ -78,9 +78,23 @@ public:
     float softBeta     = 2.0f;   // soft repair: margin over the interpolation error
     float strongOnset  = 4.0f;   // sharp onset (+6 dB): long events are protected
     float pitchRhoMin  = 0.35f;  // minimum periodicity for protection
-    float repRho       = 0.7f; 
+    float repRho       = 0.7f;    // minimum waveform similarity (1 period)
     float repOne       = 0.94f;   // one-sided twin (start/end of a note): required similarity
-      // minimum waveform similarity (1 period)
+    float isoNormal    = 0.85f;   // isolation test at normal protection (× k)
+    // Obvious big clicks (see bigClicks): jump > max(bigKdMin, bigKdRel·k) × the
+    // RMS of the jumps around, and peak > bigKx × the RMS of the music around.
+    int   bigOn        = 1;
+    float bigKx        = 5.0f;
+    float bigKdRel     = 0.8f;
+    float bigKdMin     = 6.0f;
+    float bigTwinMax   = 0.8f;    // … unless the same jumps are in the other channel
+    // Music hits (measured: at sensitivity 5, drum hits of dense mixes were
+    // "repaired"): an event with the same jumps in the other channel (twinCorr
+    // > hitTwin), a detection score below hitScore (in local σ) and a
+    // correction above hitRho × the RMS of the music around is left as is.
+    float hitScore     = 19.f;
+    float hitTwin      = 0.8f;
+    float hitRho       = 1.0f;
     float pitchVeto    = 2.0f;   // a real click exceeds the impulses by this factor
     float extentK      = 0.5f;   // (relative) threshold to locate start and end
     float frameFloor   = 1.0f;   // the local threshold does not drop below the frame threshold
@@ -113,13 +127,16 @@ public:
     float emPadPostMs  = 0.25f;   // the original where there is no click)
 
 private:
-    struct Gap { int s, e; bool hf = false; };  // hf: repair the treble only (> 3 kHz)
+    struct Gap { int s, e; bool hf = false; float z = 1e9f; float tw = 0.f; };  // hf: repair the treble only (> 3 kHz); z: score / k; tw: twinCorr
     struct Biquad2 {
         float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
         inline float tick(float x) { const float y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; }
     };
     void bandCandidates(float k);
     bool standsOut(int s, int e);
+    void bigClicks(float k);
+    int bigW_ = 384, bigG_ = 48, bigIso_ = 480;
+    std::vector<double> bigCx_, bigCd_;
 
     void hop(const DeclickParams& prm);
 public:
@@ -135,6 +152,7 @@ public:
     void finishHop(float* outRaw, float* outRest);
     int  fill() const { return inFill_; }
 private:
+    float twinCorr(int n0) const;
     float twinRatio(int n0) const;   // energy of the "twin" in the other channel / its own
     bool  jointInterp(int gs, int L, const double* cc, int order, const DeclickChannel* o);
     bool multibandGate(int gs, int ge, bool hfOnly, float beta, float bassK = 1.f);   // false: nothing to remove (original restored)
