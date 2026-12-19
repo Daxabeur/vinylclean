@@ -185,6 +185,8 @@ int main() {
         check(autoRecName(dir, "Album") == "Album C", "automatic name: A (FLAC) and B (WAV) taken → \"Album C\"");
         check(autoRecName(dir, "AC/DC: Live") == "AC-DC- Live A", "automatic name: forbidden characters replaced");
         check(autoRecName(dir, "").rfind("Recording ", 0) == 0, "automatic name without a base → date and time");
+        check(autoRecName(dir, "Side A") == "Side B", "name typed with its letter, already taken → next letter");
+        check(autoRecName(dir, "Album D") == "Album D", "name typed with a free letter → kept");
     }
     check(!validRecFile(dir, "../test24.flac") && !validRecFile(dir, ".cache.flac") && !validRecFile(dir, "a/b.flac") &&
           !validRecFile(dir, "test24.wav") && !validRecFile(dir, "absent.flac") && validRecFile(dir, "test24.flac"),

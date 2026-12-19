@@ -15,7 +15,7 @@ Turntable → (phono preamp) → USB sound card → Pi: vc-live → sound card o
 **Features**
 
 - **Declick** (large clicks) and **decrackle** (small, dense crackles), sensitivity **0 to 5** with a single slider
-  (separate settings available). After 45 s of music, a **setting suited to the record is suggested** (you stay in charge).
+  (separate settings available). After 45 s of music, a **setting suited to the record is suggested**, or applied by itself in **Auto** mode.
 - **Music protection** (none / normal / maximum): drum hits, plucked notes and periodic sounds are left alone.
 - **Fine repair**: a click is added to the music, so only the part where it dominates is replaced; at its start, in its
   decaying tail and in the bands where the music is louder, the original is kept.
@@ -103,7 +103,7 @@ vc-bench --rate 48000 --seconds 10
 - **Sensitivity**: clicks and crackles 0 to 5, music protection.
 - **Levels** (foldable): meters with peak hold and latched clipping, level advice, balance, stereo / mono, background
   noise, dynamics of the side (DR, peak / loudness, loudness).
-- **Recording**: **Manual / Automatic** (one file per side), file name, **raw or cleaned** sound, **FLAC or WAV**, bits, sample rate, record / stop. While
+- **Recording**: **Manual / Automatic** (one file per side), base of the names (letters A, B…), **raw or cleaned** sound, **FLAC or WAV**, bits, sample rate, record / stop. While
   recording, a red **● REC** badge with the time stays in the top bar (tap it to go to the recording card).
 - **My recordings**: one line per recording (format, duration, size, date) with ⬇ download and 🗑 delete (two taps);
   beyond 6 recordings, "Show the other recordings".
@@ -151,9 +151,15 @@ The **Clicks and crackles** slider sets the declicker and the decrackler togethe
 | **5** | Very strong: also removes tiny ticks, at the risk of touching very dense music (distorted guitars). |
 
 **Suggested setting**: after 45 s of music on the current side, a line under the buttons suggests a setting for this
-record, from the number of clicks per second found (about: almost none → 2, a few → 3, many → 4, a lot → 5). It is only
-a suggestion: nothing changes until you press the button next to it (or choose yourself). The measurement starts again
-on a new side and when the sensitivity is changed; time with the arm raised is not counted.
+record, from the number of clicks per second found (about: almost none → 2, a few → 3, many → 4, a very worn record
+→ 5). Nothing changes until you press the button next to it (or choose yourself). The measurement starts again on a new
+side and when the sensitivity is changed; time with the arm raised is not counted.
+
+**Auto**: the **Auto** button next to 5 lets the program apply that setting by itself, even with the page closed
+(it starts at 3, or keeps the current setting, then adjusts after 45 s of music, and again if the record changes). It
+stays gentle on purpose: 5 also touches very dense music a little more, so it is chosen only for very worn records
+(more than about 20 clicks per second at setting 3). Next to a threshold the setting does not move. Pressing a number
+goes back to manual; the choice is remembered.
 
 ### Music protection
 
@@ -240,8 +246,10 @@ For a file recorded without a preamp: `vc-file raw.wav corrected.wav --riaa --ph
 ## Recording your records
 
 On the control page, **Recording** card:
-1. Type the **file name** (for example "Artist - Album - Side A").
-2. **Record**, then **Stop** at the end of the side.
+1. Type the **base of the names** (for example "Artist - Album - Side").
+2. **Record**, then **Stop** at the end of the side: the file is "Artist - Album - Side A". Record again: "… Side B",
+   and so on (the first letter not used yet in the folder; the page shows the next name). A name typed with its letter
+   ("… Side A") is kept while it is free.
 
 Or let it work by itself: **Automatic** (one file per side).
 1. Choose **Automatic** and type the **base of the names** (for example "Artist - Album - Side").
@@ -249,7 +257,11 @@ Or let it work by itself: **Automatic** (one file per side).
    6 s without groove, the file is saved by itself ("Artist - Album - Side A"). Turn the record over, drop the stylus:
    "… Side B" starts. The letter is the first one not used yet in the folder.
 - The detection is the one of the side measurement: the groove always brings a little noise in the treble, a raised
-  arm does not (only hum). A gap between two tracks (less than 6 s) does not cut the file.
+  arm does not (only hum). The level of a raised arm (the electronics alone) is learned when the program starts, arm
+  raised: groove noise stays 10 to 20 dB above it, so **very quiet music or a long gap between two tracks does not cut
+  the file**, even on a clean record (before 1.12, a quiet passage of 6 s could). After 30 s of near silence the side
+  ends anyway. Changing the phono preamp or its gain makes the program learn that level again at the next raised arm.
+- A "side" of a few seconds (record handled, arm moved over the record) is not kept: under 15 s, the file is deleted.
 - The silence after the end of the side is not kept: the program needs 6 s to be sure the arm is raised, but those
   seconds are held in memory and dropped when the file is saved. About 1 s of silence remains at the end.
 - A side already playing when you choose Automatic is not recorded by itself: press **Record** to record it anyway
@@ -270,8 +282,8 @@ Or let it work by itself: **Automatic** (one file per side).
 - A WAV file is limited to 4 GB (about 1 h 30 at 96 kHz in 32-bit float): the recording then stops by itself. Its
   header is updated every 10 s: after a power cut, the file is still readable up to the last update.
 - You can **listen and adjust the cleaning** while recording: the recording is not affected.
-- Files are stored in `~/recordings` on the Pi. A name already taken gets "(2)", "(3)"… : nothing is ever
-  overwritten. With an empty name: "Recording <date> <time>".
+- Files are stored in `~/recordings` on the Pi. Nothing is ever overwritten (after "… Side Z": "(2)", "(3)"…). With an
+  empty name: "Recording <date> <time>".
 - **My recordings**: list with duration and size, **Download** and **Delete** (two taps to confirm).
 - Recording stops by itself if the disk is almost full, if the sound card stops, or if the card/rate is changed.
 

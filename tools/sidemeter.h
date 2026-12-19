@@ -14,10 +14,17 @@
 //
 // The audio thread K-weights the original (2 small filters per sample) and,
 // every period, puts the sums of each channel into a lock-free queue.
-// A new side starts when the groove comes back after ≥ 6 s of "arm up" (no
-// treble peak above −50 dBFS: neither music nor surface noise; the hum of the
-// raised arm is ignored), or on request ("New side" button, or "I am dropping
-// the stylus" of the anti-distortion).
+// A new side starts when the groove comes back after ≥ 6 s of "arm up", or on
+// request ("New side" button, or "I am dropping the stylus" of the anti-distortion).
+//
+// "Arm up": no treble peak above −50 dBFS (neither music nor loud surface noise;
+// the hum of the raised arm is ignored) AND a treble level close to the floor of
+// the electronics, learned the previous times the arm was raised. On a clean
+// record, very quiet music or the groove between two tracks can stay under
+// −50 dBFS for a long time, but the groove noise is still 10 to 20 dB above the
+// floor of the raised arm: it is not taken for a raised arm any more. Before the
+// floor is known (start of the program), the −50 dBFS rule alone decides.
+// 30 s under −50 dBFS end the side anyway (the floor may have risen: more gain).
 // Original work based on the public standards.
 #pragma once
 
@@ -33,7 +40,7 @@
 
 namespace vc {
 
-struct SideItem { float kl, kr, ll, rr, pl, pr, ph; uint32_t n; };   // K-weighted Σx², Σx², peaks, treble peak
+struct SideItem { float kl, kr, ll, rr, pl, pr, ph, th; uint32_t n; };   // K-weighted Σx², Σx², peaks, treble peak, treble Σx²
 
 struct SideRing {                       // single-producer / single-consumer queue
     static constexpr uint32_t N = 1024;
@@ -70,15 +77,17 @@ struct SideTap {
         }
     }
     SideItem sums(const float* l, const float* r, size_t n) {
-        double kl = 0, kr = 0, ll = 0, rr = 0; float pl = 0, pr = 0, ph = 0;
+        double kl = 0, kr = 0, ll = 0, rr = 0, tl = 0, tr = 0; float pl = 0, pr = 0, ph = 0;
         for (size_t i = 0; i < n; ++i) {
             const float a = l[i], b = r[i];
             const float ka = hp[0].tick(shelf[0].tick(a)), kb = hp[1].tick(shelf[1].tick(b));
             kl += double(ka) * ka; kr += double(kb) * kb; ll += double(a) * a; rr += double(b) * b;
             pl = std::fmax(pl, std::fabs(a)); pr = std::fmax(pr, std::fabs(b));
-            ph = std::fmax(ph, std::fmax(std::fabs(tre[0].tick(a)), std::fabs(tre[1].tick(b))));
+            const float ta = tre[0].tick(a), tb = tre[1].tick(b);
+            tl += double(ta) * ta; tr += double(tb) * tb;
+            ph = std::fmax(ph, std::fmax(std::fabs(ta), std::fabs(tb)));
         }
-        return {float(kl), float(kr), float(ll), float(rr), pl, pr, ph, uint32_t(n)};
+        return {float(kl), float(kr), float(ll), float(rr), pl, pr, ph, float(std::max(tl, tr)), uint32_t(n)};
     }
 };
 
@@ -96,10 +105,15 @@ public:
         blockLen_ = std::max(1u, rate / 10); rate_ = std::max(1u, rate);
         // Not "arm raised" yet: music already playing at start (or after a change of
         // card) is not a stylus drop; 6 s of silence first make it one.
-        cur_ = Block{}; armBlocks_ = 0; armUp = false;
+        cur_ = Block{}; armBlocks_ = quietBlocks_ = upBlocks_ = 0; armUp = false;
+        resetFloor();
         startSide();
         sideCount = 0;
     }
+    // The floor of the raised arm must be learned again (other card, gain, preamp).
+    void resetFloor() { floorKnown_ = false; floorDb_ = -200.0; }
+    // Floor of the raised arm (treble level, dB), NAN if not known yet.
+    double floorDb() const { return floorKnown_ ? floorDb_ : NAN; }
     void startSide() {             // "New side" (button, or stylus dropped)
         // The side that ends goes into the history if it lasted at least a minute.
         finish();
@@ -128,7 +142,8 @@ public:
     bool takeFinished(Summary& out) { if (!hasFin_) return false; out = fin_; hasFin_ = false; return true; }
     void add(const SideItem& it) {
         cur_.k += double(it.kl) + it.kr; cur_.l += it.ll; cur_.r += it.rr;
-        cur_.pl = std::max(cur_.pl, it.pl); cur_.pr = std::max(cur_.pr, it.pr); cur_.ph = std::max(cur_.ph, it.ph); cur_.n += it.n;
+        cur_.pl = std::max(cur_.pl, it.pl); cur_.pr = std::max(cur_.pr, it.pr); cur_.ph = std::max(cur_.ph, it.ph);
+        cur_.t += it.th; cur_.n += it.n;
         if (cur_.n >= blockLen_) { block(cur_); cur_ = Block{}; }
     }
     // Once per second.
@@ -181,24 +196,54 @@ public:
     }
 
 private:
-    struct Block { double k = 0, l = 0, r = 0; float pl = 0, pr = 0, ph = 0; uint32_t n = 0; };
+    struct Block { double k = 0, l = 0, r = 0, t = 0; float pl = 0, pr = 0, ph = 0; uint32_t n = 0; };
     struct Big { double l = 0, r = 0; float pl = 0, pr = 0; uint32_t n = 0; };
+    static double tDb(const Block& b) { return 10.0 * std::log10(std::max(1e-30, b.t / std::max(1u, b.n))); }
+    // Median treble level (dB) of the last n pending blocks.
+    double pendMedian(int n) {
+        n = std::min(n, nPend_);
+        tmpDb_.clear();
+        for (int i = nPend_ - n; i < nPend_; ++i) tmpDb_.push_back(tDb(pend_[i]));
+        if (tmpDb_.empty()) return NAN;
+        std::sort(tmpDb_.begin(), tmpDb_.end());
+        return tmpDb_[tmpDb_.size() / 2];
+    }
     void block(const Block& b) {
         const double lvl = 10.0 * std::log10(std::max(1e-30, std::max(b.l, b.r) / b.n));
-        // No groove: no treble peak above −50 dBFS (the hum of a raised arm does not
-        // count), or nothing at all. A gap between two tracks, or the arm raised.
-        if (b.ph < 3.16e-3f || lvl < -80.0) {
-            if (++armBlocks_ >= kArm) {          // 6 s: arm raised, not counted
-                if (!armUp && started_) { finish(); ++lifts; }   // the side is over: into the history now
-                armUp = true; nPend_ = 0;
+        const double t = tDb(b);
+        const bool none = lvl < -110.0 || t < -120.0;         // nothing at all (digital silence, card silent)
+        // No treble peak above −50 dBFS: a gap between tracks, very quiet music, or the arm raised.
+        const bool quiet = none || b.ph < 3.16e-3f;
+        if (armUp) {
+            // Waiting for the stylus: groove again if a treble peak is back, or if the
+            // treble level stays 10 dB above the floor of the raised arm (quiet lead-in).
+            upBlocks_ = (!quiet || (floorKnown_ && !none && t > floorDb_ + kUpDb)) ? upBlocks_ + 1 : 0;
+            if (quiet && upBlocks_ < kUpBlocks) {
+                if (!none) { floorDb_ = floorKnown_ ? std::min(floorDb_, t) : t; floorKnown_ = true; }
+                ++armBlocks_; ++quietBlocks_;
+                return;
             }
-            if (!started_ || armUp) return;
-            if (nPend_ < kArm) pend_[nPend_++] = b;                      // counted only if the music comes back
+        } else if (quiet) {
+            // Close to the floor of the raised arm (or floor not known yet: the −50 dBFS rule alone).
+            const bool atFloor = none || !floorKnown_ || t < floorDb_ + kFloorDb;
+            armBlocks_ = atFloor ? armBlocks_ + 1 : 0;
+            ++quietBlocks_;
+            if (started_ && nPend_ < kPendMax) pend_[nPend_++] = b;     // counted only if the music comes back
+            const bool lift = armBlocks_ >= kArm, longQuiet = quietBlocks_ >= kQuietMax;
+            if (lift || longQuiet) {                 // arm raised, not counted
+                // The floor only goes down here (a long quiet passage must not raise it);
+                // it is learned again after a change of card, gain or preamp.
+                const double med = pendMedian(kArm);
+                if (lift && std::isfinite(med) && med > -120.0) { floorDb_ = floorKnown_ ? std::min(floorDb_, med) : med; floorKnown_ = true; }
+                if (started_) { finish(); ++lifts; }   // the side is over: into the history now
+                armUp = true; nPend_ = 0; upBlocks_ = 0;
+                armBlocks_ = kArm;                     // "6 s of arm up" already
+            }
             return;
         }
         if (armUp) ++drops;                                                            // groove again (automatic recording)
         if (armUp && armBlocks_ >= kArm && started_) { startSide(); ++autoSides; }   // the stylus is dropped again: new side
-        armBlocks_ = 0; armUp = false; started_ = true;
+        armBlocks_ = quietBlocks_ = upBlocks_ = 0; armUp = false; started_ = true;
         for (int i = 0; i < nPend_; ++i) append(pend_[i]);
         nPend_ = 0;
         append(b);
@@ -209,9 +254,18 @@ private:
         bigCur_.n += b.n;
         if (bigCur_.n >= 30u * blockLen_) { big_.push_back(bigCur_); bigCur_ = Big{}; }
     }
-    static constexpr int kArm = 60;   // 6 s without groove: arm raised (a gap between tracks is shorter)
-    Block pend_[kArm];
+    static constexpr int kArm = 60;          // 6 s at the floor: arm raised (a gap between tracks is shorter)
+    static constexpr int kQuietMax = 300;    // 30 s under −50 dBFS but above the floor: arm raised anyway
+    static constexpr int kPendMax = kQuietMax;
+    static constexpr int kUpBlocks = 5;      // 0.5 s above the floor: stylus dropped (quiet lead-in)
+    static constexpr double kFloorDb = 6.0;  // "at the floor": less than 6 dB above it
+    static constexpr double kUpDb = 10.0;    // groove again: 10 dB above the floor
+    Block pend_[kPendMax];
     int nPend_ = 0;
+    int quietBlocks_ = 0, upBlocks_ = 0;
+    bool floorKnown_ = false;
+    double floorDb_ = -200.0;
+    std::vector<double> tmpDb_;
     unsigned blockLen_ = 4800, rate_ = 48000;
     std::string label_;
     Summary fin_{};

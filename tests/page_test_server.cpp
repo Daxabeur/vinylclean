@@ -12,6 +12,7 @@
 #include "web_server.h"
 #include "levels.h"
 #include "sidemeter.h"
+#include "autosens.h"
 
 #include <atomic>
 #include <chrono>
@@ -38,7 +39,7 @@ int main(int argc, char** argv) {
     std::map<std::string, std::string> st = {
         {"sens", "3"}, {"sensDeclick", "3"}, {"sensDecrackle", "3"}, {"declick", "3"}, {"decrackle", "3"}, {"protect", "1"},
         {"maxclick", "2"}, {"multiband", "1"}, {"stereo", "1"}, {"riaa", "0"}, {"phonoGain", "12"}, {"rumble", "1"},
-        {"recClean", "0"}, {"recFmt", "0"}, {"recBits", "0"}, {"recAuto", "0"}, {"recBase", "\"\""}, {"layout", "\"\""}, {"mode", "2"}, {"ad", "1"}, {"armLen", "222"}, {"align", "2"}, {"null1", "60.325"},
+        {"recClean", "0"}, {"recFmt", "0"}, {"recBits", "0"}, {"recAuto", "0"}, {"recBase", "\"\""}, {"layout", "\"\""}, {"mode", "2"}, {"sensAuto", "0"}, {"ad", "1"}, {"armLen", "222"}, {"align", "2"}, {"null1", "60.325"},
         {"null2", "117.42"}, {"stylus", "2"}, {"stylusUm", "7.6"}, {"disc", "0"}, {"autoPos", "1"}, {"posMm", "100"},
         {"sideMin", "20"}, {"adInt", "1"}, {"in", "\"hw:0,0\""}, {"out", "\"hw:0,0\""}, {"rate", "48000"}, {"periods", "3"}};
     std::string sig = "music";
@@ -69,6 +70,8 @@ int main(int argc, char** argv) {
                 st[kv.first] = text ? "\"" + jsonEscape(kv.second) + "\"" : kv.second;
             }
             if (j.has("sens")) st["sensDeclick"] = st["sensDecrackle"] = st["sens"];
+            if ((j.has("sens") || j.has("sensDeclick") || j.has("sensDecrackle")) && !j.has("sensAuto")) st["sensAuto"] = "0";
+            if (j.has("sensAuto") && st["sensAuto"] != "0" && (st["sens"] == "0" || st["sens"] == "-1")) st["sens"] = st["sensDeclick"] = st["sensDecrackle"] = "3";
             if (j.has("sensDeclick") || j.has("sensDecrackle")) st["sens"] = st["sensDeclick"] == st["sensDecrackle"] ? st["sensDeclick"] : "-1";
             changed = true;
         } else if (j.str("cmd") == "test") sig = j.str("sig");
@@ -87,7 +90,7 @@ int main(int argc, char** argv) {
     // Synthetic signal, 48 kHz, 512-sample periods, through LevelRing / LevelStats like vc-live.
     const unsigned rate = 48000, P = 512;
     LevelStats levels; levels.reset(rate);
-    SideTap tap; tap.prepare(rate); SideMeter side; side.reset(rate);
+    SideTap tap; tap.prepare(rate); SideMeter side; side.reset(rate); AutoSens autoSens;
     auto lastSide = std::chrono::steady_clock::now();
     std::vector<float> l(P), r(P);
     double ph = 0, t = 0;
@@ -139,20 +142,28 @@ int main(int argc, char** argv) {
         }
         if (now - lastB >= std::chrono::milliseconds(100)) {
             lastB = now;
-            if (now - lastSide >= std::chrono::seconds(1)) { lastSide = now; side.compute(); }
+            if (now - lastSide >= std::chrono::seconds(1)) {
+                lastSide = now; side.compute();
+                std::lock_guard<std::mutex> lk(mu);
+                const int cur = std::atoi(st["sens"].c_str());
+                autoSens.update(clicks, side.seconds, side.armUp, side.sideCount, cur);
+                const int g = autoSens.suggestion();
+                if (st["sensAuto"] != "0" && g > 0 && g != cur) { st["sens"] = st["sensDeclick"] = st["sensDecrackle"] = std::to_string(g); changed = true; }
+            }
             auto nf = [](double v) { char t[32]; if (std::isfinite(v)) std::snprintf(t, sizeof t, "%.1f", v); else std::snprintf(t, sizeof t, "null"); return std::string(t); };
             auto db = [](float v) { return v > 1e-9f ? 20.f * std::log10(v) : -120.f; };
-            char b[1100];
+            char b[1300];
             std::snprintf(b, sizeof b,
                 "{\"type\":\"status\",\"running\":true,\"inL\":%.1f,\"inR\":%.1f,\"outL\":%.1f,\"outR\":%.1f,\"sat\":false,"
                 "\"clicks\":%llu,\"crackles\":%llu,\"load\":23.0,\"loadMax\":31.0,\"xruns\":0,"
                 "\"rate\":48000,\"outState\":\"RUNNING\",\"format\":\"24 bits\",\"latency\":46,\"rt\":true,"
                 "\"error\":\"\",\"clients\":%d,\"satPhono\":false,\"recOn\":%s,\"recSec\":%.0f,\"recLost\":0,\"recAvail\":true,\"recName\":\"\","
                 "\"recMsg\":\"\",\"adR\":120.0,\"adErr\":0.80,\"adV\":9.0,\"adSide\":95,\"adReady\":true,\"bal\":0.3,\"corr\":0.62,\"noise\":-61,"
-                "\"recClean\":false,\"recIsAuto\":false,\"sideSec\":%.0f,\"sideDr\":%s,\"sidePlr\":%s,\"sideLufs\":%s,\"sideArm\":%s,\"sideN\":%u,\"driftPpm\":12.4}",
+                "\"recClean\":false,\"recIsAuto\":false,\"sideSec\":%.0f,\"sideDr\":%s,\"sidePlr\":%s,\"sideLufs\":%s,\"sideArm\":%s,\"sideN\":%u,\"driftPpm\":12.4,\"sensSug\":%s,\"sensRate\":%s,\"sensSec\":%.0f}",
                 db(pk[0]), db(pk[1]), db(pk[0]), db(pk[1]), clicks, clicks * 7, web.clients(), recOn ? "true" : "false",
                 recOn ? std::chrono::duration<double>(now - recT0).count() : 0.0, side.seconds,
-                nf(side.dr).c_str(), nf(side.plr).c_str(), nf(side.lufs).c_str(), side.armUp ? "true" : "false", side.sideCount);
+                nf(side.dr).c_str(), nf(side.plr).c_str(), nf(side.lufs).c_str(), side.armUp ? "true" : "false", side.sideCount,
+                autoSens.suggestion() > 0 ? std::to_string(autoSens.suggestion()).c_str() : "null", nf(autoSens.rate()).c_str(), autoSens.seconds());
             pk[0] = pk[1] = 0;
             web.broadcast(b);
         }

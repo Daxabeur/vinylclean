@@ -19,6 +19,7 @@
 #include "loudness.h"
 #include "levels.h"
 #include "sidemeter.h"
+#include "autosens.h"
 #include "drift.h"
 
 #include "http_server.h"
@@ -60,6 +61,7 @@ static void onSignal(int) { gRun = false; }
 // Automatic recording: the last 5 s are held in memory; when the arm is raised
 // (6 s without groove), they are dropped: about 1 s of silence stays at the end.
 static constexpr double kAutoHoldS = 5.0;
+static constexpr double kAutoMinS = 15.0;   // shorter automatic recordings are not sides: thrown away
 
 // ---- Shared parameters (web → audio), lock-free (same as vc-live) ----
 struct Shared {
@@ -95,6 +97,7 @@ struct Settings {
     float decrackle = decrackleIntensityForSens(kDefaultDecrackleSens);
     float maxClick = kDefaultMaxClickMs;
     int protect = kDefaultProtect, mode = 2;
+    bool sensAuto = false;         // "Auto" sensitivity: the program applies the setting suited to the record
     bool multiband = kDefaultMultiband, stereo = kDefaultStereo;
     bool riaa = false;
     float phonoGainDb = 12.f;
@@ -121,15 +124,17 @@ static std::string settingsToJson(const Settings& s) {
     char b[4096];
     std::snprintf(b, sizeof b,
                   "{\"scale\":3,\"ad\":%d,\"armLen\":%g,\"align\":%d,\"null1\":%g,\"null2\":%g,\"stylus\":%d,\"stylusUm\":%g,\"disc\":%d,\"autoPos\":%d,\"posMm\":%g,\"sideMin\":%g,\"adInt\":%g,"
-                  "\"sens\":%d,\"sensDeclick\":%d,\"sensDecrackle\":%d,\"declick\":%g,\"decrackle\":%g,\"protect\":%d,\"maxclick\":%g,\"multiband\":%d,\"stereo\":%d,\"riaa\":%d,\"phonoGain\":%g,\"rumble\":%d,\"recClean\":%d,\"recFmt\":%d,\"recBits\":%d,\"recAuto\":%d,\"recBase\":\"%s\",\"layout\":\"%s\",\"mode\":%d,"
+                  "\"sens\":%d,\"sensDeclick\":%d,\"sensDecrackle\":%d,\"declick\":%g,\"decrackle\":%g,\"protect\":%d,\"maxclick\":%g,\"multiband\":%d,\"stereo\":%d,\"riaa\":%d,\"phonoGain\":%g,\"rumble\":%d,\"recClean\":%d,\"recFmt\":%d,\"recBits\":%d,\"recAuto\":%d,\"recBase\":\"%s\",\"layout\":\"%s\",\"mode\":%d,\"sensAuto\":%d,"
                   "\"in\":\"%s\",\"out\":\"%s\",\"rate\":%u,\"periods\":%d}",
                   s.adOn ? 1 : 0, s.armLen, s.align, s.null1, s.null2, s.stylus, s.stylusUm, s.disc, s.adAutoPos ? 1 : 0, s.posMm, s.sideMin, s.adInt,
                   commonSens(s), declickSensForIntensity(s.declick), decrackleSensForIntensity(s.decrackle), s.declick, s.decrackle, s.protect, s.maxClick,
-                  s.multiband ? 1 : 0, s.stereo ? 1 : 0, s.riaa ? 1 : 0, s.phonoGainDb, s.rumble ? 1 : 0, s.recClean ? 1 : 0, s.recFmt, s.recBits, s.recAuto ? 1 : 0, jsonEscape(s.recBase).c_str(), jsonEscape(s.layout).c_str(), s.mode,
+                  s.multiband ? 1 : 0, s.stereo ? 1 : 0, s.riaa ? 1 : 0, s.phonoGainDb, s.rumble ? 1 : 0, s.recClean ? 1 : 0, s.recFmt, s.recBits, s.recAuto ? 1 : 0, jsonEscape(s.recBase).c_str(), jsonEscape(s.layout).c_str(), s.mode, s.sensAuto ? 1 : 0,
                   jsonEscape(s.inDev).c_str(), jsonEscape(s.outDev).c_str(), s.rate, s.periods);
     return b;
 }
 static void settingsFromJson(const JsonFlat& j, Settings& s) {
+    // A sensitivity chosen by hand ends the Auto mode; "sensAuto" (read after) turns it on.
+    if (j.has("sens") || j.has("sensDeclick") || j.has("sensDecrackle") || j.has("declick") || j.has("decrackle")) s.sensAuto = false;
     auto clampf = [](double v, double lo, double hi) { return float(std::fmin(hi, std::fmax(lo, v))); };
     if (j.has("sens")) { const int v = int(j.num("sens")); s.declick = declickIntensityForSens(v); s.decrackle = decrackleIntensityForSens(v); }
     if (j.has("sensDeclick")) s.declick = declickIntensityForSens(int(j.num("sensDeclick")));
@@ -148,6 +153,7 @@ static void settingsFromJson(const JsonFlat& j, Settings& s) {
     if (j.has("recBits")) { const int b = int(j.num("recBits")); s.recBits = (b == 16 || b == 24 || b == 32) ? b : 0; }
     if (j.has("layout")) s.layout = j.str("layout").substr(0, 400);
     if (j.has("recAuto")) s.recAuto = j.num("recAuto") != 0;
+    if (j.has("sensAuto")) s.sensAuto = j.num("sensAuto") != 0;
     if (j.has("recBase")) { std::string b = j.str("recBase").substr(0, 400); s.recBase = b; }
     if (j.has("ad")) s.adOn = j.num("ad") != 0;
     if (j.has("armLen")) s.armLen = clampf(j.num("armLen"), 150, 400);
@@ -816,7 +822,7 @@ int main(int argc, char** argv) {
 
     std::mutex stMutex;
     Settings pending;
-    std::atomic<bool> reconfig{false}, dirty{false}, wantCards{true}, changed{false}, wantRecs{true}, wantFile{true}, sideNew{false}, wantSides{true}, sidesClear{false};
+    std::atomic<bool> reconfig{false}, dirty{false}, wantCards{true}, changed{false}, wantRecs{true}, wantFile{true}, sideNew{false}, floorNew{false}, wantSides{true}, sidesClear{false};
     const std::string sidesPath = cfgDir + "/sides.txt";
     auto openHist = [](const std::string& f, const char* m) { return vcd::openUtf8(f, m); };
     SideHistory sideHist;
@@ -895,7 +901,7 @@ int main(int argc, char** argv) {
             settingsFromJson(j, s);
             // Another phono preamp setting = another signal: the dynamics of the side
             // start again (blocks measured before and after would be mixed).
-            if (s.riaa != st.riaa || s.phonoGainDb != st.phonoGainDb || s.inDev != st.inDev) sideNew = true;
+            if (s.riaa != st.riaa || s.phonoGainDb != st.phonoGainDb || s.inDev != st.inDev) sideNew = floorNew = true;
             const bool audioChange = s.inDev != st.inDev || s.outDev != st.outDev || s.rate != st.rate || s.periods != st.periods;
             if (audioChange) { pending = s; reconfig = true; s.inDev = st.inDev; s.outDev = st.outDev; s.rate = st.rate; s.periods = st.periods; }
             st = s;
@@ -1048,6 +1054,7 @@ int main(int argc, char** argv) {
     if (!noWindow && !windowOpened) std::printf("Open %s in a browser.\n", url.c_str());
 
     SideMeter side;
+    AutoSens autoSens;
     side.reset(st.rate);
     LevelStats levels;
     levels.reset(st.rate);
@@ -1066,9 +1073,13 @@ int main(int argc, char** argv) {
         const double sec = rec.seconds() - (drop ? rec.heldSeconds() : 0.0);
         const uint64_t lost = rec.droppedBlocks();
         rec.stop(drop);
+        // A stylus "dropped" for a few seconds only (record handled, arm moved): not a side,
+        // the file is thrown away.
+        std::string c2 = code;
+        if (drop && sec < kAutoMinS && e.empty()) { std::error_code ec; if (std::filesystem::remove(vcd::u8(recDir + "/" + recName), ec)) c2 = "auto_short"; }
         char d[32];
         std::snprintf(d, sizeof d, "%d:%02d", int(sec) / 60, int(sec) % 60);
-        { std::lock_guard<std::mutex> lk(stMutex); recMsg = code + "|" + (e.empty() ? recName : e) + "|" + d + "|" + (lost ? "1" : "0"); }
+        { std::lock_guard<std::mutex> lk(stMutex); recMsg = c2 + "|" + (e.empty() ? recName : e) + "|" + d + "|" + (lost ? "1" : "0"); }
         wantRecs = true;
     };
 
@@ -1089,6 +1100,8 @@ int main(int argc, char** argv) {
                 // 4: automatic start (stylus dropped), 5: automatic stop (arm raised).
                 bool autoNow = false;
                 if (c.kind == 4) { if (rec.recording()) continue; c.arg = vcd::autoRecName(recDir, c.arg); c.kind = 1; autoNow = true; }
+                // Manual start too: the name typed gets the next free letter ("… A", "… B"…).
+                else if (c.kind == 1 && !rec.recording()) c.arg = vcd::autoRecName(recDir, c.arg);
                 if (c.kind == 5) { if (autoRec && rec.recording()) recStop("stop_auto"); autoRec = false; continue; }
                 if (c.kind == 2) autoRec = false;
                 if (c.kind == 1 && !rec.recording()) {
@@ -1172,6 +1185,7 @@ int main(int argc, char** argv) {
         // ---- Loudness ----
         { SideItem it; while (sh.side.pop(it)) side.add(it); }
         if (rec.recording()) side.setLabel(recName);
+        if (floorNew.exchange(false)) side.resetFloor();   // other gain / preamp: the floor of the raised arm is learned again
         if (sideNew.exchange(false)) side.startSide();
         // Stylus dropped (seen by the side measurement, which ignores the hum of a raised
         // arm): the anti-distortion position starts again from the edge of the record too.
@@ -1194,7 +1208,22 @@ int main(int argc, char** argv) {
             if (wantSides.exchange(false)) web.broadcast(sideHist.json([](const std::string& x) { return jsonEscape(x); }));
         }
         { LevelItem it; while (sh.lv.pop(it)) levels.add(it); }
-        if (now - lastLoud >= std::chrono::seconds(1)) { lastLoud = now; side.compute(); levels.compute(); }
+        if (now - lastLoud >= std::chrono::seconds(1)) {
+            lastLoud = now; side.compute(); levels.compute();
+            // Sensitivity suited to the record: measured all the time (suggestion), applied in Auto mode.
+            std::lock_guard<std::mutex> lk(stMutex);
+            int cur = commonSens(st);
+            if (st.sensAuto && (cur < 1 || cur > 5)) {   // Auto from 0 or a custom setting: start in the middle
+                st.declick = declickIntensityForSens(3); st.decrackle = decrackleIntensityForSens(3); cur = 3;
+                pushToShared(st); dirty = true; changed = true;
+            }
+            autoSens.update(sh.repaired.load(), side.seconds, side.armUp, side.sideCount, cur);
+            const int g = autoSens.suggestion();
+            if (st.sensAuto && g > 0 && g != cur) {
+                st.declick = declickIntensityForSens(g); st.decrackle = decrackleIntensityForSens(g);
+                pushToShared(st); dirty = true; changed = true;
+            }
+        }
 
         // ---- Messages to the page ----
         if (changed.exchange(false)) web.broadcast(stateJson());
@@ -1277,6 +1306,11 @@ int main(int argc, char** argv) {
                                          ",\"sidePlr\":" + num(side.plr, "%.1f") + ",\"sideLufs\":" + num(side.lufs, "%.1f") +
                                          ",\"sidePeak\":" + num(side.peakDb, "%.1f") + ",\"sideArm\":" + (side.armUp ? "true" : "false") +
                                          ",\"sideN\":" + std::to_string(side.sideCount));
+            {   // Sensitivity suited to the record (suggestion, or what the Auto mode does).
+                const int sg = autoSens.suggestion();
+                full.insert(full.size() - 1, ",\"sensSug\":" + (sg > 0 ? std::to_string(sg) : std::string("null")) +
+                                             ",\"sensRate\":" + num(autoSens.rate(), "%.2f") + ",\"sensSec\":" + num(autoSens.seconds(), "%.0f"));
+            }
             full.insert(full.size() - 1, ",\"recName\":\"" + jsonEscape(rec.recording() ? recName : std::string()) + "\",\"recMsg\":\"" + jsonEscape(msg) + "\""
                         + ",\"recIsAuto\":" + (autoRec && rec.recording() ? "true" : "false"));
             web.broadcast(full);

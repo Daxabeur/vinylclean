@@ -15,7 +15,7 @@ Platine → (préampli phono) → carte son USB → Pi : vc-live → sortie de l
 **Fonctions**
 
 - **Déclick** (gros clics) et **dé-crackle** (petits craquements serrés), sensibilité **0 à 5** sur un seul curseur
-  (réglages séparés possibles). Après 45 s de musique, un **réglage adapté au disque est suggéré** (tu restes le maître).
+  (réglages séparés possibles). Après 45 s de musique, un **réglage adapté au disque est suggéré**, ou appliqué tout seul en mode **Auto**.
 - **Protection de la musique** (aucune / normale / maximale) : frappes de batterie, notes pincées et sons
   périodiques sont épargnés.
 - **Réparation fine** : un clic s'ajoute à la musique, donc seule la part où il domine est remplacée ; à son début, dans
@@ -104,7 +104,7 @@ vc-bench --rate 48000 --seconds 10
 - **Sensibilité** : clics et craquements 0 à 5, protection de la musique.
 - **Niveaux** (repliable) : vu-mètres avec crête maintenue et saturation mémorisée, conseil de réglage, équilibre, stéréo / mono,
   bruit de fond, dynamique de la face (DR, crête / sonie, sonie).
-- **Enregistrement** : **Manuel / Automatique** (un fichier par face), nom du fichier, son **brut ou nettoyé**, **FLAC ou WAV**, bits, fréquence, enregistrer / arrêter.
+- **Enregistrement** : **Manuel / Automatique** (un fichier par face), début des noms (lettres A, B…), son **brut ou nettoyé**, **FLAC ou WAV**, bits, fréquence, enregistrer / arrêter.
   Pendant l'enregistrement, un badge rouge **● REC** avec la durée reste dans la barre du haut
   (touche-le pour aller à la carte Enregistrement).
 - **Mes enregistrements** : une ligne par enregistrement (format, durée, taille, date) avec ⬇ télécharger et 🗑
@@ -154,9 +154,14 @@ Le curseur **Clics et craquements** règle le déclick et le dé-crackle ensembl
 
 **Réglage suggéré** : après 45 s de musique sur la face en cours, une ligne sous les boutons propose un réglage pour ce
 disque, d'après le nombre de clics trouvés par seconde (en gros : presque aucun → 2, quelques-uns → 3, beaucoup → 4,
-énormément → 5). Ce n'est qu'une suggestion : rien ne change tant que tu n'appuies pas sur le bouton à côté (ou que tu ne
-choisis pas toi-même). La mesure repart de zéro à une nouvelle face et quand la sensibilité change ; le temps bras levé
-ne compte pas.
+disque très abîmé → 5). Rien ne change tant que tu n'appuies pas sur le bouton à côté (ou que tu ne choisis pas
+toi-même). La mesure repart de zéro à une nouvelle face et quand la sensibilité change ; le temps bras levé ne compte pas.
+
+**Auto** : le bouton **Auto**, à côté du 5, laisse le programme appliquer ce réglage tout seul, même page fermée (il part
+de 3, ou garde le réglage en cours, puis ajuste après 45 s de musique, et de nouveau si le disque change). Il reste doux
+exprès : le 5 effleure un peu plus une musique très dense, il n'est donc choisi que pour les disques très abîmés (plus
+d'environ 20 clics par seconde au réglage 3). Près d'un seuil, le réglage ne bouge pas. Appuyer sur un chiffre repasse en
+manuel ; le choix est mémorisé.
 
 ### Protection de la musique
 
@@ -249,8 +254,10 @@ Pour un fichier enregistré sans préampli : `vc-file brut.wav corrige.wav --ria
 ## Enregistrer tes disques
 
 Sur la page de réglage, carte **Enregistrement** :
-1. Écris le **nom du fichier** (par exemple « Artiste - Album - Face A »).
-2. **Enregistrer**, puis **Arrêter** à la fin de la face.
+1. Écris le **début des noms** (par exemple « Artiste - Album - Face »).
+2. **Enregistrer**, puis **Arrêter** à la fin de la face : le fichier s'appelle « Artiste - Album - Face A ». Enregistre
+   encore : « … Face B », et ainsi de suite (la première lettre pas encore utilisée dans le dossier ; la page affiche le
+   prochain nom). Un nom tapé avec sa lettre (« … Face A ») est gardé tel quel s'il est libre.
 
 Ou laisse-le faire tout seul : **Automatique** (un fichier par face).
 1. Choisis **Automatique** et écris le **début des noms** (par exemple « Artiste - Album - Face »).
@@ -258,7 +265,13 @@ Ou laisse-le faire tout seul : **Automatique** (un fichier par face).
    après 6 s sans sillon, le fichier est sauvegardé tout seul (« Artiste - Album - Face A »). Retourne le disque, pose
    le diamant : « … Face B » démarre. La lettre est la première pas encore utilisée dans le dossier.
 - La détection est celle de la mesure de la face : le sillon apporte toujours un peu de bruit dans les aigus, un bras
-  levé non (seulement du ronflement). Un blanc entre deux morceaux (moins de 6 s) ne coupe pas le fichier.
+  levé non (seulement du ronflement). Le niveau du bras levé (l'électronique seule) est appris au démarrage du programme,
+  bras levé : le bruit du sillon reste 10 à 20 dB au-dessus, donc **une musique très douce ou un long blanc entre deux
+  morceaux ne coupe pas le fichier**, même sur un disque propre (avant la 1.12, un passage calme de 6 s pouvait le
+  couper). Après 30 s de quasi-silence, la face se termine quand même. Changer le préampli phono ou son gain fait
+  réapprendre ce niveau au prochain bras levé.
+- Une « face » de quelques secondes (disque manipulé, bras passé au-dessus du disque) n'est pas gardée : sous 15 s, le
+  fichier est supprimé.
 - Le silence après la fin de la face n'est pas gardé : il faut 6 s au programme pour être sûr que le bras est levé, mais
   ces secondes sont retenues en mémoire et jetées quand le fichier est enregistré. Il reste environ 1 s de silence à la fin.
 - Une face qui joue déjà quand tu choisis Automatique n'est pas enregistrée toute seule : appuie sur **Enregistrer**
@@ -283,8 +296,8 @@ Ou laisse-le faire tout seul : **Automatique** (un fichier par face).
   tout seul. Son en-tête est mis à jour toutes les 10 s : après une coupure de courant, le fichier reste lisible
   jusqu'à la dernière mise à jour.
 - Tu peux **écouter et régler le nettoyage** pendant l'enregistrement : l'enregistrement n'est pas touché.
-- Les fichiers sont dans `~/recordings` sur le Pi. Un nom déjà pris reçoit « (2) », « (3) »… : rien n'est jamais
-  écrasé. Sans nom : « Recording <date> <heure> ».
+- Les fichiers sont dans `~/recordings` sur le Pi. Rien n'est jamais écrasé (après « … Face Z » : « (2) », « (3) »…).
+  Sans nom : « Recording <date> <heure> ».
 - **Mes enregistrements** : liste avec durée et taille, **Télécharger** et **Supprimer** (deux appuis pour confirmer).
 - L'enregistrement s'arrête tout seul si le disque est presque plein, si la carte son s'arrête ou si on change de
   carte ou de fréquence.

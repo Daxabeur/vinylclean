@@ -3,6 +3,7 @@
 // sine (0 dB by definition), DR of a dynamic signal, new side after the arm
 // is raised. Original work.
 #include "sidemeter.h"
+#include "autosens.h"
 #include <cstdio>
 #include <vector>
 using namespace vc;
@@ -137,6 +138,67 @@ int main() {
         SideTap tap2; tap2.prepare(rate); SideMeter m2; m2.reset(rate);
         feed(tap2, m2, 7, quiet); feed(tap2, m2, 2, music);
         check("program started arm raised, then stylus dropped: one drop", double(m2.drops), 1.0, 0.0);
+    }
+    {
+        // Clean record, very quiet music: the groove noise stays under −50 dBFS for a long
+        // time, but 20 dB above the floor of the raised arm (learned at start).
+        SideTap tap; tap.prepare(rate); SideMeter m; m.reset(rate);
+        uint32_t s = 7;
+        auto gauss = [&]() {   // approximately normal (sum of 4 uniform)
+            double v = 0;
+            for (int i = 0; i < 4; ++i) { s = s * 1664525u + 1013904223u; v += (s >> 8) / double(1 << 24) - 0.5; }
+            return v * std::sqrt(3.0);
+        };
+        const double fl = std::pow(10.0, -85 / 20.0), gr = std::pow(10.0, -65 / 20.0), hum = std::pow(10.0, -50 / 20.0);
+        auto floorSig = [&](double t, float& l, float& r) { const double h = hum * std::sin(2 * M_PI * 50 * t); l = float(h + fl * gauss()); r = float(h + fl * gauss()); };
+        auto music = [&](double t, float& l, float& r) { l = float(0.2 * std::sin(2 * M_PI * 440 * t) + gr * gauss()); r = float(0.2 * std::sin(2 * M_PI * 660 * t) + gr * gauss()); };
+        auto quietMusic = [&](double t, float& l, float& r) { const double v = 0.01 * std::sin(2 * M_PI * 220 * t); l = float(v + gr * gauss()); r = float(v + gr * gauss()); };
+        auto groove = [&](double, float& l, float& r) { l = float(gr * gauss()); r = float(gr * gauss()); };
+        feed(tap, m, 8, floorSig);
+        check("started arm raised: floor learned (dB)", m.floorDb(), -85.0, 3.0);
+        feed(tap, m, 10, music);
+        check("stylus dropped: one drop", double(m.drops), 1.0, 0.0);
+        feed(tap, m, 25, quietMusic);
+        check("25 s of very quiet music: no lift", double(m.lifts), 0.0, 0.0);
+        feed(tap, m, 12, groove); feed(tap, m, 5, music);
+        check("12 s of groove alone between tracks: no lift", double(m.lifts), 0.0, 0.0);
+        check("... the quiet passages count in the side (s)", m.seconds, 52.0, 0.5);
+        feed(tap, m, 8, floorSig);
+        check("arm raised: one lift", double(m.lifts), 1.0, 0.0);
+        feed(tap, m, 3, groove);
+        check("quiet lead-in (under -50 dBFS): stylus dropped", double(m.drops), 2.0, 0.0);
+        feed(tap, m, 35, groove);
+        check("35 s of groove noise alone: lift at 30 s anyway", double(m.lifts), 2.0, 0.0);
+        check("... the floor did not go up (dB)", m.floorDb(), -85.0, 3.0);
+        m.resetFloor();
+        check("other gain / preamp: floor forgotten", std::isnan(m.floorDb()) ? 1.0 : 0.0, 1.0, 0.0);
+        // A few seconds of noise with the arm raised (record handled): a short "side".
+        SideTap tap2; tap2.prepare(rate); SideMeter m2; m2.reset(rate);
+        feed(tap2, m2, 8, floorSig); feed(tap2, m2, 2, music); feed(tap2, m2, 8, floorSig);
+        check("short noise arm raised: drop then lift (file thrown away)", double(m2.drops * 10 + m2.lifts), 11.0, 0.0);
+    }
+    {
+        // Sensitivity suited to the record (rates measured on real records and test benches).
+        check("auto sens: worn record, 10.7 clicks/s at 3 -> 4", AutoSens::suggestFor(10.7, 3), 4, 0);
+        check("... same record measured at 5 (21.1/s) -> 4", AutoSens::suggestFor(21.1, 5), 4, 0);
+        check("... same record measured at 4 (14.6/s) -> 4", AutoSens::suggestFor(14.6, 4), 4, 0);
+        check("auto sens: clean record, 0.1/s at 3 -> 2", AutoSens::suggestFor(0.1, 3), 2, 0);
+        check("auto sens: very worn, 57.9/s at 3 -> 5", AutoSens::suggestFor(57.9, 3), 5, 0);
+        check("auto sens: next to a threshold, keep 3 (3.3/s at 3)", AutoSens::suggestFor(3.3, 3), 3, 0);
+        check("auto sens: 0 or custom: nothing", AutoSens::suggestFor(5.0, 0) + AutoSens::suggestFor(5.0, -1), -2, 0);
+        AutoSens a;
+        uint64_t c = 0;
+        for (int sec = 0; sec <= 44; ++sec) { a.update(c, sec, false, 1, 3); c += 11; }
+        check("auto sens: nothing before 45 s of music", a.suggestion(), -1, 0);
+        for (int sec = 45; sec <= 50; ++sec) { a.update(c, sec, false, 1, 3); c += 11; }
+        check("... then a suggestion (11/s at 3 -> 4)", a.suggestion(), 4, 0);
+        check("... rate (clicks/s)", a.rate(), 11.0, 0.01);
+        a.update(c, 51, false, 1, 4);
+        check("... sensitivity changed: measured again", a.suggestion(), -1, 0);
+        for (int sec = 52; sec <= 120; ++sec) { a.update(c, sec, sec > 60 && sec < 100, 1, 4); }
+        check("... arm raised: time not counted (s)", a.seconds(), 30.0, 0.01);
+        a.update(c, 1, false, 2, 4);
+        check("... new side: measured again", a.seconds(), 0.0, 0.0);
     }
     std::printf(fails ? "\n%d FAILURE(S)\n" : "\nAll side dynamics tests passed.\n", fails);
     return fails ? 1 : 0;
