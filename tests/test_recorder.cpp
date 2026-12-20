@@ -1,5 +1,6 @@
 // vinylclean — tests of the FLAC recorder (raw sound).
 #include "recorder.h"
+#include "usbkey.h"
 #include <FLAC/stream_decoder.h>
 #include <cmath>
 #include <cstdio>
@@ -199,6 +200,65 @@ int main() {
         for (auto& e : v) if (e.name == "test24.flac") found = std::fabs(e.seconds - 6.0) < 0.01 && e.bytes > 0;
         check(found, "duration and size read from the file (6.0 s)");
         check(freeBytes(dir) > 0, "free space measured");
+    }
+
+    std::printf("\n5. USB key (fake /sys/block, fake helper)\n");
+    {
+        const std::string root = dir + "/usbtest", sys = root + "/sys", dev = root + "/devices/usb1/1-1/host0/block/sda";
+        const std::string mnt = root + "/mnt", mounts = root + "/mounts", helper = root + "/helper.sh";
+        auto sh = [](const std::string& c) { if (std::system(c.c_str()) != 0) {} };
+        sh("mkdir -p '" + sys + "' '" + dev + "/sda1' '" + mnt + "' && echo 0 > '" + root + "/none'");
+        sh("echo 31260672 > '" + dev + "/size' && echo 31258624 > '" + dev + "/sda1/size' && : > '" + mounts + "'");
+        // The fake helper "mounts" by writing a line in the fake /proc/mounts, or fails.
+        FILE* h = std::fopen(helper.c_str(), "w");
+        std::fprintf(h, "#!/bin/sh\nif [ \"$1\" = mount ]; then [ -e '%s/fail' ] && { echo 'mount failed'; exit 7; }; "
+                        "echo \"/dev/$2 %s vfat rw 0 0\" > '%s'; echo ok; else : > '%s'; echo ok; fi\n",
+                     root.c_str(), mnt.c_str(), mounts.c_str(), mounts.c_str());
+        std::fclose(h);
+        sh("chmod +x '" + helper + "'");
+        UsbKey u;
+        u.sysBlock = sys; u.procMounts = mounts;
+        u.helper = helper;
+        // "sudo -n" is not wanted in the test: a helper path that ignores it.
+        sh("printf '#!/bin/sh\\nshift\\nexec \"$@\"\\n' > '" + root + "/sudo' && chmod +x '" + root + "/sudo'");
+        const std::string oldPath = std::getenv("PATH") ? std::getenv("PATH") : "";
+        setenv("PATH", (root + ":" + oldPath).c_str(), 1);
+        auto waitState = [&](const char* st) {
+            for (int i = 0; i < 100; ++i) { u.poll(); if (u.json().find(std::string("\"state\":\"") + st + "\"") != std::string::npos) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+            return false;
+        };
+        check(waitState("none"), "no USB disk: nothing");
+        sh("ln -s '" + dev + "' '" + sys + "/sda'");
+        check(waitState("ready"), "USB disk plugged in: mounted by the helper, ready");
+        check(u.readyDir() == mnt + "/vinylclean", "recordings folder on the key");
+        // Copies: two files, one of them already on the key (same size → skipped).
+        const std::string src = root + "/sd";
+        sh("mkdir -p '" + src + "' && head -c 3000000 /dev/urandom > '" + src + "/Album A.flac' && head -c 1000 /dev/urandom > '" + src + "/Album B.wav'");
+        sh("cp '" + src + "/Album B.wav' '" + mnt + "/vinylclean/'");
+        u.copy(src, "Album A.flac"); u.copy(src, "Album B.wav"); u.copy(src, "../etc.flac");
+        for (int i = 0; i < 200 && u.copying(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        check(std::system(("cmp -s '" + src + "/Album A.flac' '" + mnt + "/vinylclean/Album A.flac'").c_str()) == 0, "file copied identical");
+        check(u.json().find("\"copied\":1,\"skipped\":1") != std::string::npos, "one copied, one already on the key");
+        sh("head -c 500 /dev/urandom > '" + src + "/Album B.wav'");   // same name, other content
+        u.copy(src, "Album B.wav");
+        for (int i = 0; i < 200 && u.copying(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        struct stat st2;
+        check(::stat((mnt + "/vinylclean/Album B (2).wav").c_str(), &st2) == 0, "same name, other file: \"(2)\", nothing overwritten");
+        check(listRecordings(mnt + "/vinylclean").size() == 3, "no temporary file left");
+        check(u.eject() && waitState("ejected"), "eject: unmounted, \"you can remove the key\"");
+        sh("rm '" + sys + "/sda' && : > '" + mounts + "'");
+        check(waitState("none"), "key removed");
+        sh("touch '" + root + "/fail' && ln -s '" + dev + "' '" + sys + "/sda'");
+        check(waitState("failed") && u.json().find("mount failed") != std::string::npos, "mount refused: error shown");
+        sh("rm '" + root + "/fail'"); u.retry();
+        check(waitState("ready"), "try again: ready");
+        sh("rm '" + sys + "/sda' && echo '/dev/sda1 /media/vinylclean vfat rw 0 0' > '" + mounts + "'");
+        bool forgot = false;
+        for (int i = 0; i < 100 && !forgot; ++i) { u.poll(); std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            std::ifstream f(mounts); std::string l; forgot = !std::getline(f, l); }
+        check(forgot && waitState("none"), "key pulled out without Eject: its mount is removed");
+        setenv("PATH", oldPath.c_str(), 1);
     }
 
     std::string cmd = "rm -rf '" + dir + "'";

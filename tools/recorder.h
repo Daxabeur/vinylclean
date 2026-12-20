@@ -349,11 +349,14 @@ inline std::string uniqueRecPath(const std::string& dir, const std::string& base
 // first letter not used yet in dir (FLAC or WAV), so the letters go on after a
 // stop or a restart. A name that already ends with its letter ("… Side A") is
 // kept as it is while it is free, then gets the next free letter ("… Side B"). Empty base: the usual "Recording <date> <time>".
-inline std::string autoRecName(const std::string& dir, const std::string& baseIn) {
+// other: a second folder looked at too (the USB key), so the SD card and the key
+// never get two different "… A".
+inline std::string autoRecName(const std::string& dir, const std::string& baseIn, const std::string& other = std::string()) {
     std::string base = baseIn.empty() ? std::string() : safeRecName(baseIn);
     if (base.empty()) return safeRecName("");
     auto exists = [&](const std::string& f) { struct stat st; return ::stat(f.c_str(), &st) == 0; };
-    auto taken = [&](const std::string& n) { return exists(dir + "/" + n + ".flac") || exists(dir + "/" + n + ".wav"); };
+    auto takenIn = [&](const std::string& d, const std::string& n) { return exists(d + "/" + n + ".flac") || exists(d + "/" + n + ".wav"); };
+    auto taken = [&](const std::string& n) { return takenIn(dir, n) || (!other.empty() && takenIn(other, n)); };
     const size_t n = base.size();
     if (n >= 3 && base[n - 2] == ' ' && base[n - 1] >= 'A' && base[n - 1] <= 'Z') {
         if (!taken(base)) return base;

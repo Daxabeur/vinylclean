@@ -25,7 +25,8 @@ Platine → (préampli phono) → carte son USB → Pi : vc-live → sortie de l
 - **Préampli phono intégré** (correction RIAA numérique à ±0,012 dB) pour une platine branchée sans préampli.
 - **Enregistrement** de tes disques (son brut ou nettoyé) en **FLAC ou WAV**, 16 / 24 bits ou 32 bits flottant, à la
   fréquence de ton choix, avec boutons Télécharger et Supprimer. **Mode automatique** : un fichier par face, qui
-  démarre quand le diamant est posé et qui est sauvegardé quand le bras est levé.
+  démarre quand le diamant est posé et qui est sauvegardé quand le bras est levé. **Clé USB** (Pi) : copier les
+  enregistrements dessus, ou enregistrer directement dessus.
 - **Anti-distorsion de fin de face** : tu indiques la longueur de ton bras, ton alignement (Stevenson, Baerwald,
   Löfgren B ou sur mesure) et ta pointe ; le logiciel calcule et retire la distorsion de lecture.
 - **Niveaux** : vu-mètres avec crête maintenue et saturation mémorisée, conseil de réglage, équilibre G/D, stéréo / mono /
@@ -298,9 +299,31 @@ Ou laisse-le faire tout seul : **Automatique** (un fichier par face).
 - Tu peux **écouter et régler le nettoyage** pendant l'enregistrement : l'enregistrement n'est pas touché.
 - Les fichiers sont dans `~/recordings` sur le Pi. Rien n'est jamais écrasé (après « … Face Z » : « (2) », « (3) »…).
   Sans nom : « Recording <date> <heure> ».
-- **Mes enregistrements** : liste avec durée et taille, **Télécharger** et **Supprimer** (deux appuis pour confirmer).
+- **Mes enregistrements** : liste avec durée et taille, **Télécharger** et **Supprimer** (deux appuis pour confirmer), et
+  la clé USB (voir plus bas).
 - L'enregistrement s'arrête tout seul si le disque est presque plein, si la carte son s'arrête ou si on change de
   carte ou de fréquence.
+
+### Clé USB
+
+Branche une clé USB sur le Pi (FAT32, exFAT, NTFS ou ext4 ; rien à faire sur le Pi : elle est ouverte toute seule en
+quelques secondes). La carte **Mes enregistrements** l'affiche alors, avec sa place libre :
+- **Tout copier sur la clé**, ou **→🔑** à côté d'un enregistrement : les fichiers sont copiés dans un dossier
+  `vinylclean` de la clé, l'un après l'autre, en basse priorité (le son n'est pas dérangé). Un fichier déjà sur la clé
+  (même nom, même taille) est sauté ; un autre fichier du même nom reçoit « (2) » : rien n'est jamais écrasé. **Arrêter
+  la copie** s'arrête en nettoyant le fichier en cours.
+- **Enregistrer sur** : **Carte SD** ou **Clé USB**. Si la clé est choisie mais absente, l'enregistrement va quand même
+  sur la carte SD (jamais perdu). Les lettres A, B… tiennent compte des deux endroits. Retirer la clé pendant un
+  enregistrement dessus arrête l'enregistrement (ce qui était écrit est gardé, aux dernières secondes près).
+- Les enregistrements de la clé sont aussi dans la liste, marqués **USB** (télécharger, supprimer).
+- **Éjecter la clé** avant de la retirer : tout est écrit dessus, puis la page dit que tu peux la retirer. (Impossible
+  pendant un enregistrement ou une copie qui l'utilise.)
+- Une clé en FAT32 ne peut pas contenir un fichier de plus de 4 Go (un WAV de plus d'environ 1 h 30 à 96 kHz) : le FLAC,
+  l'exFAT ou le NTFS n'ont pas cette limite en pratique.
+- Comment : Raspberry Pi OS Lite n'ouvre pas les clés USB tout seul. `./scripts/install.sh` installe un petit assistant
+  (`/usr/local/lib/vinylclean/vc-usb`, montage et éjection de disques USB uniquement) que l'utilisateur du service peut
+  lancer par sudo, et rien d'autre (`/etc/sudoers.d/vinylclean-usb`). Sur un Pi avec bureau qui ouvre les clés tout
+  seul, la clé est utilisée là où le système l'a ouverte.
 
 Récupérer tous les fichiers d'un coup depuis un ordinateur :
 

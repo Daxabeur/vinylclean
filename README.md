@@ -24,7 +24,8 @@ Turntable → (phono preamp) → USB sound card → Pi: vc-live → sound card o
 - **Built-in phono preamp** (digital RIAA correction within ±0.012 dB) for a turntable connected without a preamp.
 - **Recording** of your records (raw or cleaned sound) in **FLAC or WAV**, 16 / 24 bits or 32-bit float, at the
   sample rate of your choice, with download and delete buttons. **Automatic mode**: one file per side, started when
-  the stylus is dropped and saved when the arm is raised.
+  the stylus is dropped and saved when the arm is raised. **USB key** (Pi): copy the recordings onto it, or record
+  straight onto it.
 - **End-of-side anti-distortion**: enter your tonearm length, alignment (Stevenson, Baerwald, Löfgren B or custom)
   and stylus type; the software computes and removes the playback distortion.
 - **Levels**: meters with peak hold and latched clipping, level advice, L/R balance, stereo / mono / phase check,
@@ -284,8 +285,30 @@ Or let it work by itself: **Automatic** (one file per side).
 - You can **listen and adjust the cleaning** while recording: the recording is not affected.
 - Files are stored in `~/recordings` on the Pi. Nothing is ever overwritten (after "… Side Z": "(2)", "(3)"…). With an
   empty name: "Recording <date> <time>".
-- **My recordings**: list with duration and size, **Download** and **Delete** (two taps to confirm).
+- **My recordings**: list with duration and size, **Download** and **Delete** (two taps to confirm), and the USB key
+  (see below).
 - Recording stops by itself if the disk is almost full, if the sound card stops, or if the card/rate is changed.
+
+### USB key
+
+Plug a USB key into the Pi (FAT32, exFAT, NTFS or ext4; nothing to do on the Pi: it is opened by itself in a few
+seconds). The **My recordings** card then shows it, with its free space:
+- **Copy everything onto the key**, or **→🔑** next to one recording: the files are copied into a `vinylclean` folder
+  of the key, one after the other, at low priority (the sound is not disturbed). A file already on the key (same name,
+  same size) is skipped; another file with the same name gets "(2)": nothing is ever overwritten. **Stop the copy**
+  stops after cleaning up the file in progress.
+- **Record to**: **SD card** or **USB key**. With the key chosen but missing, the recording goes onto the SD card all the
+  same (never lost). The letters A, B… are chosen looking at both places. Pulling the key out during a recording onto it
+  stops the recording (what was written is kept, up to the last seconds).
+- The recordings of the key are in the list too, marked **USB** (download, delete).
+- **Eject the key** before pulling it out: everything is written onto it, then the page says you can remove it. (Not
+  possible while a recording or a copy uses it.)
+- FAT32 keys cannot hold a file over 4 GB (a WAV of more than about 1 h 30 at 96 kHz): FLAC, exFAT or NTFS have no
+  such limit in practice.
+- How: Raspberry Pi OS Lite does not open USB keys by itself. `./scripts/install.sh` installs a small helper
+  (`/usr/local/lib/vinylclean/vc-usb`, mount and eject of USB disks only) that the user of the service may run through
+  sudo, and nothing else (`/etc/sudoers.d/vinylclean-usb`). On a Pi with a desktop that opens keys by itself, the key is
+  used where the system opened it.
 
 Get all the files at once from a computer:
 

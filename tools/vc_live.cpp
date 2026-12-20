@@ -59,6 +59,7 @@ static const unsigned kRates[] = {44100, 48000, 88200, 96000, 176400, 192000};
 #include "riaa.h"
 #ifdef VC_RECORD
 #include "recorder.h"
+#include "usbkey.h"
 #endif
 
 // ---- Shared parameters (web / keyboard → audio), lock-free ----
@@ -113,6 +114,7 @@ struct Settings {
     bool rumble = true;
     bool recClean = false;         // recording: false = raw turntable sound, true = cleaned sound
     int recFmt = 0;                // recording file: 0 FLAC, 1 WAV
+    int recTo = 0;                 // where to record: 0 SD card (~/recordings), 1 USB key
     bool recAuto = false;          // automatic recording: one file per side (stylus dropped → arm raised)
     std::string recBase;           // name typed in the page (base of the automatic names)
     int recBits = 0;               // 0 = maximum (FLAC 24 bits, WAV 32-bit float), or 16 / 24 / 32
@@ -136,10 +138,10 @@ static std::string settingsToJson(const Settings& s) {
     char b[4096];
     std::snprintf(b, sizeof b,
                   "{\"scale\":3,\"ad\":%d,\"armLen\":%g,\"align\":%d,\"null1\":%g,\"null2\":%g,\"stylus\":%d,\"stylusUm\":%g,\"disc\":%d,\"autoPos\":%d,\"posMm\":%g,\"sideMin\":%g,\"adInt\":%g,"
-                  "\"sens\":%d,\"sensDeclick\":%d,\"sensDecrackle\":%d,\"declick\":%g,\"decrackle\":%g,\"protect\":%d,\"maxclick\":%g,\"multiband\":%d,\"stereo\":%d,\"riaa\":%d,\"phonoGain\":%g,\"rumble\":%d,\"recClean\":%d,\"recFmt\":%d,\"recBits\":%d,\"recAuto\":%d,\"recBase\":\"%s\",\"layout\":\"%s\",\"mode\":%d,\"sensAuto\":%d,"
+                  "\"sens\":%d,\"sensDeclick\":%d,\"sensDecrackle\":%d,\"declick\":%g,\"decrackle\":%g,\"protect\":%d,\"maxclick\":%g,\"multiband\":%d,\"stereo\":%d,\"riaa\":%d,\"phonoGain\":%g,\"rumble\":%d,\"recClean\":%d,\"recFmt\":%d,\"recBits\":%d,\"recAuto\":%d,\"recBase\":\"%s\",\"layout\":\"%s\",\"mode\":%d,\"sensAuto\":%d,\"recTo\":%d,"
                   "\"in\":\"%s\",\"out\":\"%s\",\"rate\":%u,\"periods\":%d}",
                   s.adOn ? 1 : 0, s.armLen, s.align, s.null1, s.null2, s.stylus, s.stylusUm, s.disc, s.adAutoPos ? 1 : 0, s.posMm, s.sideMin, s.adInt,
-                  commonSens(s), declickSensForIntensity(s.declick), decrackleSensForIntensity(s.decrackle), s.declick, s.decrackle, s.protect, s.maxClick, s.multiband ? 1 : 0, s.stereo ? 1 : 0, s.riaa ? 1 : 0, s.phonoGainDb, s.rumble ? 1 : 0, s.recClean ? 1 : 0, s.recFmt, s.recBits, s.recAuto ? 1 : 0, jsonEscape(s.recBase).c_str(), jsonEscape(s.layout).c_str(), s.mode, s.sensAuto ? 1 : 0,
+                  commonSens(s), declickSensForIntensity(s.declick), decrackleSensForIntensity(s.decrackle), s.declick, s.decrackle, s.protect, s.maxClick, s.multiband ? 1 : 0, s.stereo ? 1 : 0, s.riaa ? 1 : 0, s.phonoGainDb, s.rumble ? 1 : 0, s.recClean ? 1 : 0, s.recFmt, s.recBits, s.recAuto ? 1 : 0, jsonEscape(s.recBase).c_str(), jsonEscape(s.layout).c_str(), s.mode, s.sensAuto ? 1 : 0, s.recTo,
                   jsonEscape(s.inDev).c_str(), jsonEscape(s.outDev).c_str(), s.rate, s.periods);
     return b;
 }
@@ -160,6 +162,7 @@ static void settingsFromJson(const JsonFlat& j, Settings& s) {
     if (j.has("rumble")) s.rumble = j.num("rumble") != 0;
     if (j.has("recClean")) s.recClean = j.num("recClean") != 0;
     if (j.has("recFmt")) s.recFmt = j.num("recFmt") != 0 ? 1 : 0;
+    if (j.has("recTo")) s.recTo = j.num("recTo") != 0 ? 1 : 0;
     if (j.has("recBits")) { const int b = int(j.num("recBits")); s.recBits = (b == 16 || b == 24 || b == 32) ? b : 0; }
     if (j.has("layout")) s.layout = j.str("layout").substr(0, 400);
     if (j.has("recAuto")) s.recAuto = j.num("recAuto") != 0;
@@ -734,8 +737,16 @@ int main(int argc, char** argv) {
     Recorder rec;
     sh.rec = &rec;
     ::mkdir(recDir.c_str(), 0755);
+    UsbKey usb;                                     // USB key (copies, recording onto it)
+    // Tests only (another tree / helper; sudo still allows the installed helper only).
+    if (const char* e = std::getenv("VC_USB_SYS")) usb.sysBlock = e;
+    if (const char* e = std::getenv("VC_USB_MOUNTS")) usb.procMounts = e;
+    if (const char* e = std::getenv("VC_USB_HELPER")) usb.helper = e;
+    std::string curDir = recDir;                    // folder of the current (or last) recording
 #endif
-    struct RecCmd { int kind; std::string arg; };   // 1 start, 2 stop, 3 delete
+    // 1 start, 2 stop, 3 delete ("usb:" + name on the key), 4 automatic start, 5 automatic stop,
+    // 6 copy to the key, 7 copy all to the key, 8 cancel the copies, 9 eject the key, 10 try the key again.
+    struct RecCmd { int kind; std::string arg; };
     std::vector<RecCmd> recCmds;                    // queue: web thread → main thread (stMutex)
     std::string recMsg;                             // last message (error, automatic stop…)
     std::string recName;                            // displayed name of the current file
@@ -754,6 +765,10 @@ int main(int argc, char** argv) {
 #ifdef VC_RECORD
     cb.downloadPath = [&](const std::string& name) -> std::string {
         std::string full;
+        if (name.compare(0, 4, "usb:") == 0) {   // a recording on the USB key
+            const std::string d = usb.readyDir();
+            return !d.empty() && validRecFile(d, name.substr(4), &full) ? full : std::string();
+        }
         return validRecFile(recDir, name, &full) ? full : std::string();
     };
 #endif
@@ -790,6 +805,10 @@ int main(int argc, char** argv) {
             // In automatic mode, "Record" records the side in progress the same way: automatic
             // name ("<base> A"…) and saved when the arm is raised.
             recCmds.push_back({cmd == "rec_start" ? (st.recAuto ? 4 : 1) : cmd == "rec_stop" ? 2 : 3, j.str(cmd == "rec_delete" ? "file" : "name")});
+        } else if (cmd == "usb_copy" || cmd == "usb_copy_all" || cmd == "usb_cancel" || cmd == "usb_eject" || cmd == "usb_retry") {
+            std::lock_guard<std::mutex> lk(stMutex);
+            const int k = cmd == "usb_copy" ? 6 : cmd == "usb_copy_all" ? 7 : cmd == "usb_cancel" ? 8 : cmd == "usb_eject" ? 9 : 10;
+            recCmds.push_back({k, j.str("file")});
         }
         return "";
     };
@@ -910,7 +929,7 @@ int main(int argc, char** argv) {
             // A stylus "dropped" for a few seconds only (record handled, arm moved): not a side,
             // the file is thrown away.
             std::string c2 = code;
-            if (drop && sec < kAutoMinS && e.empty()) { if (::unlink((recDir + "/" + recName).c_str()) == 0) c2 = "auto_short"; }
+            if (drop && sec < kAutoMinS && e.empty()) { if (::unlink((curDir + "/" + recName).c_str()) == 0) c2 = "auto_short"; }
             char d[32];
             std::snprintf(d, sizeof d, "%d:%02d", int(sec) / 60, int(sec) % 60);
             const std::string msg = c2 + "|" + (e.empty() ? recName : e) + "|" + d + "|" + (lost ? "1" : "0");
@@ -923,17 +942,36 @@ int main(int argc, char** argv) {
             std::vector<RecCmd> cmds;
             { std::lock_guard<std::mutex> lk(stMutex); cmds.swap(recCmds); }
             for (auto& c : cmds) {
+                // USB key: copies, eject.
+                if (c.kind >= 6 && c.kind <= 10) {
+                    const bool recOnKey = rec.recording() && curDir != recDir;
+                    if (c.kind == 6) { if (!(rec.recording() && curDir == recDir && c.arg == recName)) usb.copy(recDir, c.arg); }
+                    else if (c.kind == 7) {
+                        for (const auto& e : listRecordings(recDir))
+                            if (!(rec.recording() && curDir == recDir && e.name == recName)) usb.copy(recDir, e.name);
+                    } else if (c.kind == 8) usb.cancelCopies();
+                    else if (c.kind == 9) {
+                        if (recOnKey || !usb.eject()) { std::lock_guard<std::mutex> lk(stMutex); recMsg = "usb_busy"; }
+                    } else usb.retry();
+                    wantRecs = true;
+                    continue;
+                }
+                // Where to record: the USB key if chosen and ready, otherwise the SD card.
+                std::string dirW = recDir;
+                bool usbMissing = false;
+                { std::lock_guard<std::mutex> lk(stMutex); if (st.recTo == 1) { dirW = usb.readyDir(); if (dirW.empty()) { dirW = recDir; usbMissing = true; } } }
                 // 4: automatic start (stylus dropped), 5: automatic stop (arm raised).
                 bool autoNow = false;
-                if (c.kind == 4) { if (rec.recording()) continue; c.arg = autoRecName(recDir, c.arg); c.kind = 1; autoNow = true; }
+                const std::string otherDir = dirW == recDir ? usb.readyDir() : recDir;   // letters: SD card and key together
+                if (c.kind == 4) { if (rec.recording()) continue; c.arg = autoRecName(dirW, c.arg, otherDir); c.kind = 1; autoNow = true; }
                 // Manual start too: the name typed gets the next free letter ("… A", "… B"…).
-                else if (c.kind == 1 && !rec.recording()) c.arg = autoRecName(recDir, c.arg);
+                else if (c.kind == 1 && !rec.recording()) c.arg = autoRecName(dirW, c.arg, otherDir);
                 if (c.kind == 5) { if (autoRec && rec.recording()) recStop("stop_auto"); autoRec = false; continue; }
                 if (c.kind == 2) autoRec = false;
                 if (c.kind == 1 && !rec.recording()) {
                     std::string err;
                     if (!engineOpen) err = "card_not_ready";
-                    else if (freeBytes(recDir) < (uint64_t(300) << 20)) err = "no_space";
+                    else if (freeBytes(dirW) < (uint64_t(300) << 20)) err = "no_space";
                     else {
                         const std::string base = safeRecName(c.arg);
                         bool clean; int fmtW, bitsW; { std::lock_guard<std::mutex> lk(stMutex); clean = st.recClean; fmtW = st.recFmt; bitsW = st.recBits; }
@@ -941,13 +979,15 @@ int main(int argc, char** argv) {
                         // Maximum: FLAC 24 bits (16 if the card only gives 16 bits, raw sound), WAV 32-bit float.
                         int bits = bitsW ? bitsW : (wav ? 32 : ((eng.fmt.bytes == 2 && !clean) ? 16 : 24));
                         if (!wav && bits == 32) bits = 24;   // FLAC: 24 bits at most here
-                        const std::string path = uniqueRecPath(recDir, base, wav ? ".wav" : ".flac");
+                        const std::string path = uniqueRecPath(dirW, base, wav ? ".wav" : ".flac");
                         sh.recClean = clean;   // before start(): the audio thread then pushes the right signal
                         if (rec.start(path, eng.cfg.rate, std::min(eng.channels, 2), bits, base, err,
                                       clean ? "Cleaned recording — vinylclean" : "Raw recording (no processing) — vinylclean", wav,
                                       autoNow ? kAutoHoldS : 0.0)) {
-                            recName = path.substr(recDir.size() + 1);
-                            std::lock_guard<std::mutex> lk(stMutex); recMsg.clear();
+                            recName = path.substr(dirW.size() + 1);
+                            curDir = dirW;
+                            // USB key chosen but missing: recorded on the SD card all the same.
+                            std::lock_guard<std::mutex> lk(stMutex); recMsg = usbMissing ? "usb_missing" : "";
                             if (!quiet) std::printf("\nRecording: %s (%u Hz, %d bits)\n", path.c_str(), eng.cfg.rate, bits);
                         }
                     }
@@ -958,10 +998,12 @@ int main(int argc, char** argv) {
                     recStop("saved");
                 } else if (c.kind == 3) {
                     std::string full;
+                    const bool onKey = c.arg.compare(0, 4, "usb:") == 0;
+                    const std::string name = onKey ? c.arg.substr(4) : c.arg, dirD = onKey ? usb.readyDir() : recDir;
                     std::lock_guard<std::mutex> lk(stMutex);
-                    if (rec.recording() && c.arg == recName) recMsg = "del_current|" + c.arg;
-                    else if (!validRecFile(recDir, c.arg, &full) || ::unlink(full.c_str()) != 0) recMsg = "del_fail|" + c.arg;
-                    else recMsg = "del_ok|" + c.arg;
+                    if (rec.recording() && name == recName && dirD == curDir) recMsg = "del_current|" + name;
+                    else if (dirD.empty() || !validRecFile(dirD, name, &full) || ::unlink(full.c_str()) != 0) recMsg = "del_fail|" + name;
+                    else recMsg = "del_ok|" + name;
                     wantRecs = true;
                 }
             }
@@ -969,7 +1011,7 @@ int main(int argc, char** argv) {
             static auto lastSpace = now;
             if (rec.recording() && now - lastSpace > std::chrono::seconds(2)) {
                 lastSpace = now;
-                if (freeBytes(recDir) < (uint64_t(200) << 20)) recStop("stop_disk");
+                if (freeBytes(curDir) < (uint64_t(200) << 20)) recStop("stop_disk");
             }
             if (rec.recording() && (!engineOpen || sh.failed)) recStop("stop_card");
         }
@@ -1054,20 +1096,38 @@ int main(int argc, char** argv) {
         if (wantCards.exchange(false) && httpPort > 0) web.broadcast(cardsJson(eng, engineOpen));
 #ifdef VC_RECORD
         {
-            static auto lastRecs = now;
+            static auto lastRecs = now, lastUsb = now;
+            // USB key: found / mounted / removed (every 2 s), copies (progress every second).
+            if (now - lastUsb >= std::chrono::seconds(2)) {
+                lastUsb = now;
+                if (usb.poll()) wantRecs = true;
+                if (rec.recording() && curDir != recDir && usb.readyDir() != curDir) recStop("stop_error");   // key removed
+            }
+            if (usb.copyChanged()) wantRecs = true;
+            static auto lastCopy = now;
+            if (usb.copying() && now - lastCopy >= std::chrono::seconds(1) && httpPort > 0) {
+                lastCopy = now;
+                web.broadcast("{\"type\":\"usb\",\"usb\":" + usb.json() + "}");
+            }
             if (rec.recording() && now - lastRecs > std::chrono::seconds(5)) wantRecs = true;
             if (wantRecs.exchange(false) && httpPort > 0) {
                 lastRecs = now;
-                std::string js = "{\"type\":\"recs\",\"free\":" + std::to_string(freeBytes(recDir)) + ",\"items\":[";
+                const std::string usbDir = usb.readyDir();
+                std::string js = "{\"type\":\"recs\",\"free\":" + std::to_string(freeBytes(recDir)) +
+                                 ",\"usb\":" + usb.json() + ",\"items\":[";
                 bool first = true;
-                for (const auto& e : listRecordings(recDir)) {
-                    char d[32]; std::strftime(d, sizeof d, "%d/%m/%Y %H:%M", std::localtime(&e.mtime));
-                    const bool cur = rec.recording() && e.name == recName;
-                    char b[160];
-                    std::snprintf(b, sizeof b, "\"bytes\":%llu,\"sec\":%.1f,\"date\":\"%s\",\"rec\":%s}",
-                                  (unsigned long long)e.bytes, cur ? rec.seconds() : e.seconds, d, cur ? "true" : "false");
-                    js += (first ? "" : ",") + std::string("{\"name\":\"") + jsonEscape(e.name) + "\"," + b;
-                    first = false;
+                for (int loc = 0; loc < 2; ++loc) {
+                    const std::string& dirL = loc ? usbDir : recDir;
+                    if (dirL.empty()) continue;
+                    for (const auto& e : listRecordings(dirL)) {
+                        char d[32]; std::strftime(d, sizeof d, "%d/%m/%Y %H:%M", std::localtime(&e.mtime));
+                        const bool cur = rec.recording() && e.name == recName && dirL == curDir;
+                        char b[180];
+                        std::snprintf(b, sizeof b, "\"bytes\":%llu,\"sec\":%.1f,\"date\":\"%s\",\"rec\":%s,\"loc\":\"%s\"}",
+                                      (unsigned long long)e.bytes, cur ? rec.seconds() : e.seconds, d, cur ? "true" : "false", loc ? "usb" : "sd");
+                        js += (first ? "" : ",") + std::string("{\"name\":\"") + jsonEscape(e.name) + "\"," + b;
+                        first = false;
+                    }
                 }
                 js += "]}";
                 web.broadcast(js);

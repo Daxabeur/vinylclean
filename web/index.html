@@ -127,6 +127,16 @@
   .recstate .live { width: 12px; height: 12px; border-radius: 50%; background: var(--bad); animation: blink 1s infinite; }
   @keyframes blink { 50% { opacity: .25; } }
   .reclist { list-style: none; margin: 0; padding: 0; }
+  .usbbox { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; }
+  .usbline { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }
+  .usbline.warn { color: var(--warn); }
+  .usbbar { height: 6px; border-radius: 3px; background: var(--line); margin: 8px 0 2px; overflow: hidden; }
+  .usbbar i { display: block; height: 100%; width: 0; background: var(--acc); transition: width .4s; }
+  .usbacts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .usbacts .btn.small[hidden] { display: none; }
+  .usbacts .btn.small { width: auto; margin: 0; }
+  .reclist .acts .btn { white-space: nowrap; }
+  .reclist .loc { font-size: 11px; font-weight: 700; color: #1a1408; background: var(--acc); border-radius: 5px; padding: 0 5px; margin-right: 6px; }
   .reclist li { padding: 8px 0; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
   .reclist li:first-child { border-top: 0; padding-top: 2px; }
   .reclist .txt { flex: 1; min-width: 0; }
@@ -467,6 +477,13 @@
       </div>
       <p class="note" id="recFmtNote"></p>
     </div>
+    <div class="row" id="recToRow" hidden>
+      <label data-i18n="rec.to"></label>
+      <div class="seg" id="recTo" style="margin-top:6px">
+        <button data-v="0"><span data-i18n="rec.to.sd"></span><small id="recToSd"></small></button>
+        <button data-v="1"><span data-i18n="rec.to.usb"></span><small id="recToUsb"></small></button>
+      </div>
+    </div>
     <div class="recrow" style="margin-top:12px">
       <button class="btn rec" id="recStart"><span class="rd"></span><span data-i18n="rec.start"></span></button>
       <button class="btn stop" id="recStop" disabled><span class="sq"></span><span data-i18n="rec.stop"></span></button>
@@ -478,6 +495,16 @@
 
   <section class="card" data-blk="recs" id="recsCard">
     <h2 data-i18n="recs.title"></h2>
+    <div class="usbbox" id="usbBox" hidden>
+      <div class="usbline"><span class="usbic">🔑</span><span id="usbText"></span></div>
+      <div class="usbbar" id="usbBar" hidden><i id="usbFill"></i></div>
+      <div class="usbacts">
+        <button class="btn small" id="usbAll" data-i18n="usb.all" hidden></button>
+        <button class="btn small" id="usbCancel" data-i18n="usb.cancel" hidden></button>
+        <button class="btn small" id="usbEject" data-i18n="usb.eject" hidden></button>
+        <button class="btn small" id="usbRetry" data-i18n="usb.retry" hidden></button>
+      </div>
+    </div>
     <ul class="reclist" id="recList"></ul>
     <p class="note" id="recEmpty" data-i18n="recs.empty"></p>
   </section>
@@ -587,6 +614,22 @@ const I18N = {
     "rec.m.del_current": "The recording in progress cannot be deleted.", "rec.m.del_fail": "Cannot delete: {0}", "rec.m.del_ok": "Deleted: {0}",
     "recs.title": "My recordings", "recs.empty": "No recordings yet.", "recs.live": "● recording · ",
     "recs.download": "⬇ Download", "recs.delete": "🗑 Delete", "recs.confirm": "Delete?",
+    "rec.to": "Record to", "rec.to.sd": "SD card", "rec.to.usb": "USB key", "rec.to.none": "not plugged in",
+    "usb.none": "Plug a USB key into the Pi to copy your recordings onto it (or to record onto it).",
+    "usb.mounting": "USB key found, getting it ready…",
+    "usb.ready": "USB key{0}: {1} free of {2}.", "usb.q": " “{0}”",
+    "usb.failed": "The USB key could not be opened ({0}).",
+    "usb.failed.sudo": "The USB key could not be opened: run ./scripts/install.sh --service again on the Pi (it allows vinylclean to open USB keys).",
+    "usb.ejecting": "Ejecting the key: writing everything onto it…",
+    "usb.ejected": "You can remove the USB key.",
+    "usb.copying": "Copying onto the key: {0} — {1} left ({2} %)",
+    "usb.copied": "Copy finished: {0} file(s) copied, {1} already on the key.",
+    "usb.err.full": "Copy stopped: the key is full ({0}).", "usb.err.write": "Copy stopped: cannot write onto the key ({0}).",
+    "usb.err.read": "Copy stopped: cannot read {0}.",
+    "usb.all": "Copy everything onto the key", "usb.cancel": "Stop the copy", "usb.eject": "Eject the key", "usb.retry": "Try again",
+    "usb.copy1": "Copy onto the USB key",
+    "rec.m.usb_missing": "No USB key ready: recording onto the SD card.",
+    "rec.m.usb_busy": "The key cannot be ejected now: a recording or a copy is using it.",
     "ad.title": "Anti-distortion (end of side)", "ad.on.s": "corrects stylus and tonearm",
     "ad.pos": "Stylus position", "ad.auto": "Automatic", "ad.auto.s": "from the stylus drop", "ad.manual": "Manual",
     "ad.side": "⏵ I am dropping the stylus at the start of the side",
@@ -704,6 +747,22 @@ const I18N = {
     "rec.m.del_current": "On ne peut pas supprimer l'enregistrement en cours.", "rec.m.del_fail": "Suppression impossible : {0}", "rec.m.del_ok": "Supprimé : {0}",
     "recs.title": "Mes enregistrements", "recs.empty": "Aucun enregistrement pour l'instant.", "recs.live": "● en cours · ",
     "recs.download": "⬇ Télécharger", "recs.delete": "🗑 Supprimer", "recs.confirm": "Supprimer ?",
+    "rec.to": "Enregistrer sur", "rec.to.sd": "Carte SD", "rec.to.usb": "Clé USB", "rec.to.none": "pas branchée",
+    "usb.none": "Branche une clé USB sur le Pi pour y copier tes enregistrements (ou pour enregistrer dessus).",
+    "usb.mounting": "Clé USB trouvée, préparation…",
+    "usb.ready": "Clé USB{0} : {1} libres sur {2}.", "usb.q": " « {0} »",
+    "usb.failed": "La clé USB n'a pas pu être ouverte ({0}).",
+    "usb.failed.sudo": "La clé USB n'a pas pu être ouverte : relance ./scripts/install.sh --service sur le Pi (il autorise vinylclean à ouvrir les clés USB).",
+    "usb.ejecting": "Éjection : tout est écrit sur la clé…",
+    "usb.ejected": "Tu peux retirer la clé USB.",
+    "usb.copying": "Copie sur la clé : {0} — encore {1} ({2} %)",
+    "usb.copied": "Copie terminée : {0} fichier(s) copié(s), {1} déjà sur la clé.",
+    "usb.err.full": "Copie arrêtée : la clé est pleine ({0}).", "usb.err.write": "Copie arrêtée : impossible d'écrire sur la clé ({0}).",
+    "usb.err.read": "Copie arrêtée : impossible de lire {0}.",
+    "usb.all": "Tout copier sur la clé", "usb.cancel": "Arrêter la copie", "usb.eject": "Éjecter la clé", "usb.retry": "Réessayer",
+    "usb.copy1": "Copier sur la clé USB",
+    "rec.m.usb_missing": "Pas de clé USB prête : enregistrement sur la carte SD.",
+    "rec.m.usb_busy": "Impossible d'éjecter la clé maintenant : un enregistrement ou une copie l'utilise.",
     "ad.title": "Anti-distorsion (fin de face)", "ad.on.s": "corrige la pointe et le bras",
     "ad.pos": "Position de la pointe", "ad.auto": "Automatique", "ad.auto.s": "depuis la pose du diamant", "ad.manual": "Manuelle",
     "ad.side": "⏵ Je pose le diamant au début de la face",
@@ -811,7 +870,8 @@ function connect() {
     if (m.type === "settings") { S = m; render(); }
     else if (m.type === "status") { St = m; status(); }
     else if (m.type === "cards") { cards = m.cards; fillCards(); }
-    else if (m.type === "recs") { recs = m; renderRecs(); }
+    else if (m.type === "recs") { recs = m; if (m.usb) U = m.usb; renderRecs(); renderUsb(); }
+    else if (m.type === "usb") { U = m.usb; renderUsb(); }
     else if (m.type === "sides") { sides = m.items || []; renderSides(); }
   };
 }
@@ -833,6 +893,7 @@ function render() {
   if (dragging !== "phonoGain") $("phonoGain").value = S.phonoGain;
   $("vPhonoGain").textContent = "+" + Math.round(S.phonoGain || 0) + " dB";
   seg("recClean", S.recClean ? 1 : 0);
+  seg("recTo", S.recTo ? 1 : 0);
   seg("mode", S.mode); seg("protect", S.protect); seg("multiband", S.multiband); seg("stereo", S.stereo);
   // Auto mode: the Auto button is selected, the setting the program chose is outlined.
   seg("sens", S.sensAuto ? "auto" : S.sens); $("tSens").textContent = S.sens < 0 ? t("custom") : "";
@@ -1172,14 +1233,16 @@ function renderRecs() {
   const items = recs.items || [], shown = recsAll ? items : items.slice(0, 6);
   for (const it of shown) {
     const li = document.createElement("li");
-    const url = "/download/" + encodeURIComponent(it.name);
+    const onKey = it.loc === "usb", ref = (onKey ? "usb:" : "") + it.name;
+    const url = "/download/" + encodeURIComponent(ref);
     const ext = (it.name.match(/\.(flac|wav)$/i) || ["", ""])[1].toUpperCase();
     const sd = (typeof sides !== "undefined") ? sides.find(x => x.name === it.name && x.dr != null) : null;
     const drTag = sd ? '<span class="fmt ' + (sd.dr >= 13.5 ? "good" : sd.dr < 7.5 ? "bad" : "") + '">DR ' + Math.round(sd.dr) + '</span>' : "";
     li.innerHTML = '<div class="txt"><div class="nm">' + esc(it.name.replace(/\.(flac|wav)$/i, "")) + '</div>' +
-      '<div class="meta">' + (ext ? '<span class="fmt">' + ext + '</span>' : "") + drTag + (it.rec ? t("recs.live") : "") +
+      '<div class="meta">' + (onKey ? '<span class="loc">USB</span>' : "") + (ext ? '<span class="fmt">' + ext + '</span>' : "") + drTag + (it.rec ? t("recs.live") : "") +
       dur(it.sec) + " · " + size(it.bytes) + " · " + esc(it.date) + '</div></div>' +
-      '<div class="acts">' + (it.rec ? "" : '<a class="btn small" href="' + url + '" download title="' + esc(t("recs.download")) + '">⬇</a>' +
+      '<div class="acts">' + (it.rec ? "" : (!onKey && U && U.state === "ready" ? '<button class="btn small tokey" title="' + esc(t("usb.copy1")) + '">→🔑</button>' : "") +
+      '<a class="btn small" href="' + url + '" download title="' + esc(t("recs.download")) + '">⬇</a>' +
       '<button class="btn small danger" title="' + esc(t("recs.delete")) + '">🗑</button>') + '</div>';
     const del = li.querySelector("button.danger");
     if (del) del.addEventListener("click", () => {
@@ -1187,8 +1250,10 @@ function renderRecs() {
       if (!del.classList.contains("confirm")) {
         del.classList.add("confirm"); del.textContent = t("recs.confirm");
         setTimeout(() => { del.classList.remove("confirm"); del.textContent = "🗑"; }, 4000);
-      } else send({cmd: "rec_delete", file: it.name});
+      } else send({cmd: "rec_delete", file: ref});
     });
+    const tk = li.querySelector("button.tokey");
+    if (tk) tk.addEventListener("click", () => { send({cmd: "usb_copy", file: it.name}); tk.disabled = true; });
     ul.appendChild(li);
   }
   if (items.length > 6) {
@@ -1202,14 +1267,50 @@ function renderRecs() {
   // Free space ≈ remaining time (24-bit stereo FLAC ≈ 60 % of raw).
   const wavF = S.recFmt == 1, bitsF = S.recBits || (wavF ? 32 : 24);
   const rate = St.rate || 48000, perSec = rate * 2 * (bitsF / 8) * (wavF ? 1 : 0.6);
-  const left = recs.free / perSec, leftTxt = left >= 3600 ? Math.floor(left / 3600) + " h" : Math.floor(left / 60) + " min";
-  $("recFree").textContent = recs.free ? t("rec.free", size(recs.free), leftTxt) : "";
-  $("recFree").className = "note" + (recs.free && recs.free < 1e9 ? " warn" : "");
+  const onUsb = S.recTo == 1 && U && U.state === "ready", freeB = onUsb ? U.free : recs.free;
+  const left = freeB / perSec, leftTxt = left >= 3600 ? Math.floor(left / 3600) + " h" : Math.floor(left / 60) + " min";
+  $("recFree").textContent = freeB ? (onUsb ? "🔑 " : "") + t("rec.free", size(freeB), leftTxt) : "";
+  $("recFree").className = "note" + (freeB && freeB < 1e9 ? " warn" : "");
 }
 $("recBadge").addEventListener("click", () => { const c = $("recCard"); if (c.closest("details")) c.closest("details").open = true; c.scrollIntoView({behavior: "smooth", block: "start"}); });
 $("recStart").addEventListener("click", () => { send({cmd: "rec_start", name: $("recName").value}); });
 $("recStop").addEventListener("click", () => { send({cmd: "rec_stop"}); });
 $("recName").addEventListener("keydown", e => { if (e.key === "Enter" && !$("recStart").disabled) $("recStart").click(); });
+
+// ---- USB key (Raspberry Pi only: the desktop version sends no "usb") ----
+let U = null;
+function renderUsb() {
+  const box = $("usbBox");
+  $("recToRow").hidden = !U;
+  if (!U) { box.hidden = true; return; }
+  box.hidden = false;
+  const ready = U.state === "ready", c = U.copy || {};
+  $("recToSd").textContent = recs.free ? size(recs.free) : "";
+  $("recToUsb").textContent = ready ? size(U.free) : t("rec.to.none");
+  let txt = t("usb." + U.state), warn = false;
+  if (ready) txt = t("usb.ready", U.label ? t("usb.q", U.label) : "", size(U.free), size(U.total));
+  if (U.state === "failed") { warn = true; txt = /sudo|password|mot de passe/i.test(U.err) ? t("usb.failed.sudo") : t("usb.failed", U.err); }
+  if (c.on) {
+    const pc = c.total ? Math.min(100, Math.floor(100 * c.done / c.total)) : 0;
+    txt = t("usb.copying", c.file || "…", c.left, pc);
+    $("usbFill").style.width = pc + "%";
+  } else if (c.err) {
+    const [code, name = ""] = c.err.split("|");
+    warn = true; txt = t("usb.err." + code, name);
+  } else if (ready && (c.copied || c.skipped)) txt += " " + t("usb.copied", c.copied, c.skipped);
+  $("usbText").textContent = txt;
+  $("usbText").parentNode.classList.toggle("warn", warn);
+  $("usbBar").hidden = !c.on;
+  const sdItems = (recs.items || []).some(it => it.loc !== "usb" && !it.rec);
+  $("usbAll").hidden = !ready || !!c.on || !sdItems;
+  $("usbCancel").hidden = !c.on;
+  $("usbEject").hidden = !ready || !!c.on;
+  $("usbRetry").hidden = U.state !== "failed";
+}
+$("usbAll").addEventListener("click", () => send({cmd: "usb_copy_all"}));
+$("usbCancel").addEventListener("click", () => send({cmd: "usb_cancel"}));
+$("usbEject").addEventListener("click", () => send({cmd: "usb_eject"}));
+$("usbRetry").addEventListener("click", () => send({cmd: "usb_retry"}));
 
 function errText(e) {
   return e.replace("previous configuration restored", t("err.restored")).replace(/^sound card error$/, t("err.card"));
@@ -1270,7 +1371,7 @@ function updateRates() {
   $("cardNote").className = "note" + (two && !drift ? " warn" : "");
 }
 
-for (const id of ["mode", "protect", "sens", "sensDeclick", "sensDecrackle", "multiband", "stereo", "riaa", "rumble", "ad", "autoPos", "recClean"]) {
+for (const id of ["mode", "protect", "sens", "sensDeclick", "sensDecrackle", "multiband", "stereo", "riaa", "rumble", "ad", "autoPos", "recClean", "recTo"]) {
   $(id).addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
     if (id === "sens" && b.dataset.v === "auto") { S.sensAuto = 1; render(); send({cmd: "set", sensAuto: 1}); sensSuggest(); return; }

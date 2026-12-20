@@ -30,6 +30,21 @@ sudo cmake --install build --prefix /usr/local
 echo "Installed: vc-live, vc-file, vc-bench, vc-tests, vc-tests-crackle, vc-tests-loudness, vc-tests-rec, vc-tests-riaa, vc-tests-antidist, vc-tests-side, vc-tests-drift"
 echo "Control page: /usr/local/share/vinylclean/index.html (editable, reloaded every time it is opened)"
 
+# USB key: Raspberry Pi OS Lite does not mount USB keys by itself. A small helper
+# (mount / eject only, USB disks only) may be run by this user through sudo,
+# nothing else.
+USB_USER="${SUDO_USER:-$USER}"
+sudo install -d -m 755 /usr/local/lib/vinylclean
+sudo install -m 755 -o root -g root scripts/vc-usb /usr/local/lib/vinylclean/vc-usb
+echo "${USB_USER} ALL=(root) NOPASSWD: /usr/local/lib/vinylclean/vc-usb" > /tmp/vinylclean-usb.sudoers
+if sudo visudo -cf /tmp/vinylclean-usb.sudoers > /dev/null; then
+    sudo install -m 440 -o root -g root /tmp/vinylclean-usb.sudoers /etc/sudoers.d/vinylclean-usb
+    echo "USB key: allowed for ${USB_USER} (mount / eject)"
+fi
+rm -f /tmp/vinylclean-usb.sudoers
+# exFAT / NTFS keys: the tools are small; FAT32 and ext4 need nothing.
+sudo apt-get install -y exfatprogs ntfs-3g > /dev/null 2>&1 || true
+
 if [ "$1" = "--service" ]; then
     echo "=== Automatic start service ==="
     USER_NAME="${SUDO_USER:-$USER}"

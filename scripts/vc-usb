@@ -1,0 +1,61 @@
+#!/bin/bash
+# vinylclean — mounts / unmounts a USB key for vc-live (Raspberry Pi OS Lite does
+# not mount USB keys by itself). Run as root through sudo, nothing else:
+# installed by ./scripts/install.sh --service into /usr/local/lib/vinylclean/vc-usb,
+# with a sudoers rule that lets the user of the service run this script only.
+#
+#   vc-usb mount sda1     mounts /dev/sda1 (USB only) on /media/vinylclean
+#   vc-usb umount         writes everything to the key, then unmounts it
+#   vc-usb forget         a key pulled out without "Eject": its mount is removed
+#
+# The key belongs to the user of the service (FAT32, exFAT, NTFS: uid/gid
+# options; ext4: a "vinylclean" folder given to the user). No program can be run
+# from the key (noexec, nosuid, nodev).
+set -u
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+MP=/media/vinylclean
+uid="${SUDO_UID:-0}"
+gid="${SUDO_GID:-0}"
+[[ "$uid" =~ ^[0-9]+$ && "$gid" =~ ^[0-9]+$ ]] || { echo "bad user"; exit 2; }
+
+case "${1:-}" in
+mount)
+    dev="${2:-}"
+    [[ "$dev" =~ ^sd[a-z]{1,2}[0-9]{0,3}$ ]] || { echo "bad device"; exit 2; }
+    disk="${dev%%[0-9]*}"
+    [ -b "/dev/$dev" ] || { echo "no device"; exit 3; }
+    readlink -f "/sys/block/$disk" | grep -q '/usb' || { echo "not usb"; exit 4; }
+    if grep -q "^/dev/$dev " /proc/mounts; then echo "already mounted"; exit 0; fi
+    mkdir -p "$MP"
+    if mountpoint -q "$MP"; then echo "busy"; exit 5; fi
+    fs="$(blkid -o value -s TYPE "/dev/$dev" 2>/dev/null)"
+    base="nosuid,nodev,noexec,noatime"
+    own="uid=$uid,gid=$gid,umask=022"
+    case "$fs" in
+        vfat)  mount -t vfat  -o "$base,$own,shortname=mixed,utf8" "/dev/$dev" "$MP" ;;
+        exfat) mount -t exfat -o "$base,$own" "/dev/$dev" "$MP" ;;
+        ntfs|ntfs3)
+            mount -t ntfs3 -o "$base,$own" "/dev/$dev" "$MP" 2>/dev/null ||
+            mount -t ntfs-3g -o "$base,$own" "/dev/$dev" "$MP" ;;
+        ext2|ext3|ext4)
+            mount -t "$fs" -o "$base" "/dev/$dev" "$MP" &&
+            mkdir -p "$MP/vinylclean" && chown "$uid:$gid" "$MP/vinylclean" ;;
+        "") echo "no filesystem"; exit 6 ;;
+        *)  echo "unsupported $fs"; exit 6 ;;
+    esac || { echo "mount failed"; exit 7; }
+    echo "ok"
+    ;;
+umount)
+    mountpoint -q "$MP" || { echo "ok"; exit 0; }
+    sync
+    umount "$MP" || { echo "busy"; exit 5; }
+    echo "ok"
+    ;;
+forget)
+    # The key was pulled out without "Eject": its mount is left behind, removed.
+    mountpoint -q "$MP" && umount -l "$MP"
+    echo "ok"
+    ;;
+*)
+    echo "usage: vc-usb mount sdXN | umount | forget"; exit 2 ;;
+esac
