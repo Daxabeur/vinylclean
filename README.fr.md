@@ -50,7 +50,7 @@ décompilé ou imité. Seules des méthodes publiées sont utilisées ; les sour
 | `vc-live` | Écoute en temps réel + page de réglage sur `http://<nom-du-pi>.local:8080`. |
 | `vc-file` | Même traitement sur un fichier WAV. |
 | `vc-bench` | Charge processeur sur **ton** Pi (sensibilités 0, 1, 3 et 5). |
-| `vc-tests`, `vc-tests-crackle`, `vc-tests-loudness`, `vc-tests-rec`, `vc-tests-riaa`, `vc-tests-antidist`, `vc-tests-side`, `vc-tests-drift` | Tests automatiques. |
+| `vc-tests`, `vc-tests-crackle`, `vc-tests-loudness`, `vc-tests-rec`, `vc-tests-riaa`, `vc-tests-antidist`, `vc-tests-side`, `vc-tests-drift`, `vc-tests-check` | Tests automatiques. |
 
 ---
 
@@ -73,8 +73,14 @@ cd vinylclean
 ./scripts/install.sh --service
 ```
 
-Le script compile, teste et installe les outils, puis démarre le nettoyage **automatiquement à chaque démarrage**.
-À la fin, il affiche l'adresse de la page de réglage.
+Le script compile et installe les outils, puis démarre le nettoyage **automatiquement à chaque démarrage**.
+À la fin, il affiche l'adresse de la page de réglage. Il marche sur n'importe quel Raspberry Pi sans réglage : la carte
+son est **choisie automatiquement** (la première carte avec une entrée et une sortie, une carte USB d'abord ; sur un
+Pi 4 / 5, la carte 0 est la prise casque), et choisie de nouveau si elle change de place (autre port USB, autre numéro
+après un redémarrage). Tu peux toujours en choisir une autre dans « Carte son et qualité ».
+
+Les tests automatiques ne sont plus lancés à l'installation (10 à 30 minutes sur un Pi) : `./scripts/install.sh
+--service --tests` les lance. Une **Vérification** rapide est dans la page à la place (Avancé → Système, voir plus bas).
 
 **Mettre à jour** vers une nouvelle version :
 
@@ -90,7 +96,22 @@ Ouvre ensuite **http://\<nom-du-pi\>.local:8080** sur ton téléphone (même ré
 
 Un seul programme peut utiliser la carte son à la fois : arrête d'abord tout autre logiciel audio qui l'utilise.
 
-Mesurer la charge processeur sur ton Pi :
+### Boutons Système et Vérification (Avancé → Système)
+
+- **Relancer le son** : la carte son est fermée puis rouverte avec les mêmes réglages, quand le son s'est arrêté (ce que
+  faisait « Appliquer » dans « Carte son et qualité »). Le programme le fait maintenant aussi **tout seul** quand aucun son
+  n'a été traité pendant 5 s, ou quand la sortie de la carte reste arrêtée 5 s ; la vérification dit combien de fois.
+- **Redémarrer le Pi** / **Éteindre le Pi** (deux appuis pour confirmer) : un enregistrement en cours est d'abord
+  sauvegardé. Après l'arrêt, attends que la lumière verte du Pi arrête de clignoter avant de le débrancher.
+- **Vérification** : en 10 à 30 s, sans déranger le son — le Pi (modèle, mémoire), l'**alimentation** (sous-tension et
+  bridage depuis le démarrage : la première cause de son qui saute sur un Pi 4), la température, la carte son (format,
+  coupures, relances automatiques), la charge en direct, un **test de vitesse avec tes réglages** (et si le 96 kHz
+  passerait), un **auto-test du nettoyage** (toujours le même test synthétique : le même résultat sur toutes les
+  machines, sinon le programme est abîmé), la place libre, la clé USB et les assistants.
+- Comment : les boutons Redémarrer / Éteindre passent par un petit assistant (`/usr/local/lib/vinylclean/vc-power`) que
+  l'utilisateur du service peut lancer par sudo, et rien d'autre (installé par `install.sh`, comme celui de la clé USB).
+
+Mesurer la charge processeur en détail sur ton Pi (arrête d'abord le service : `sudo systemctl stop vinylclean-live`) :
 
 ```bash
 vc-bench --rate 48000 --seconds 10
@@ -592,7 +613,7 @@ tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, drift.h,
 web/        index.html (page de réglage, anglais / français)
 desktop/    version Windows / Linux (vc_desktop.cpp, http_server.*, webview_gtk.h, extra.html, build.sh, packaging/)
 .github/    workflows : tests à chaque envoi (ci.yml), .exe + AppImage joints à chaque release (release.yml)
-tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, page_test_server.cpp, synth.h
+tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, test_check.cpp, page_test_server.cpp, synth.h
 scripts/    install.sh, kiosk-install.sh, services systemd, options par défaut
 cmake/      compilation croisée (PC → Pi), facultatif
 ```

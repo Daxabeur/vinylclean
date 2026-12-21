@@ -914,6 +914,9 @@ int main(int argc, char** argv) {
             wantSides = true;
         } else if (cmd == "sides_clear") {
             sidesClear = true;
+        } else if (cmd == "audio_restart") {   // "Restart the sound" button: card closed and opened again
+            std::lock_guard<std::mutex> lk(stMutex);
+            pending = st; reconfig = true;
         } else if (cmd == "side_new") {
             sideNew = true;              // "New side": the dynamics of the side start again
         } else if (cmd == "ad_side") {

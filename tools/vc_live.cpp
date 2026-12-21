@@ -55,6 +55,7 @@ static const unsigned kRates[] = {44100, 48000, 88200, 96000, 176400, 192000};
 #include "levels.h"
 #include "sidemeter.h"
 #include "autosens.h"
+#include "syscheck.h"
 #include "drift.h"
 #include "riaa.h"
 #ifdef VC_RECORD
@@ -91,6 +92,7 @@ struct Shared {
     std::atomic<unsigned> satCount{0};      // input samples at 0 dBFS (clipping)
     std::atomic<bool> rtOk{false};
     std::atomic<bool> failed{false};
+    std::atomic<unsigned long long> blocks{0};   // periods processed (watchdog: the sound card is stuck)
     SideRing side;                 // dynamics of the side, ORIGINAL sound (after the phono preamp)
     LevelRing lv;                  // balance / stereo / noise sums (after the phono preamp)
     std::atomic<bool> recClean{false};   // the recording in progress takes the cleaned sound
@@ -124,7 +126,7 @@ struct Settings {
     float armLen = 222.f, null1 = 60.325f, null2 = 117.42f, stylusUm = 7.6f;
     float posMm = 100.f, sideMin = 20.f, adInt = 1.f;
     int align = 2, stylus = 2, disc = 0;
-    std::string inDev = "hw:0,0", outDev = "hw:0,0";
+    std::string inDev, outDev;     // "" = chosen automatically (see autoDevices)
     unsigned rate = 48000;
     int periods = 3;
 };
@@ -433,6 +435,7 @@ struct Engine {
             // Balance / stereo / noise of the turntable signal (after the phono preamp).
             sh->lv.push(levelSums(ip[0], ip[nch >= 2 ? 1 : 0], P));
             sh->side.push(sideTap.sums(ip[0], ip[nch >= 2 ? 1 : 0], P));   // dynamics of the side (original)
+            sh->blocks.fetch_add(1, std::memory_order_relaxed);
             const bool recClean = sh->recClean.load(std::memory_order_relaxed);
 #ifdef VC_RECORD
             if (sh->rec && !recClean) sh->rec->push(ip.data(), nch, P);   // raw sound: lock-free copy, never blocking (after the RIAA)
@@ -526,6 +529,34 @@ struct Engine {
     void stopThread() { stopReq = true; if (th.joinable()) th.join(); }
 };
 
+// ---- Sound card chosen automatically ----
+// Works on any Raspberry Pi without settings: card 0 is the headphone output on a
+// Pi 4 / 5 (no input), HDMI cards have no input either. The first card with an input
+// AND an output is taken (a USB card first); otherwise the first input and the first
+// output. Used at the first start, and when the card saved is not there any more
+// (another USB port, other card number after a reboot).
+static bool autoDevices(std::string& in, std::string& out, int ch) {
+    std::vector<std::string> both, ins, outs;
+    int card = -1;
+    while (snd_card_next(&card) == 0 && card >= 0) {
+        const std::string dev = "hw:" + std::to_string(card) + ",0";
+        const bool ci = probeDevice(dev, SND_PCM_STREAM_CAPTURE, ch).ok, co = probeDevice(dev, SND_PCM_STREAM_PLAYBACK, ch).ok;
+        struct stat stv;
+        const bool usbCard = ::stat(("/proc/asound/card" + std::to_string(card) + "/usbid").c_str(), &stv) == 0;
+        if (ci && co) { if (usbCard) both.insert(both.begin(), dev); else both.push_back(dev); }
+        if (ci) ins.push_back(dev);
+        if (co) outs.push_back(dev);
+    }
+    if (!both.empty()) { in = out = both.front(); return true; }
+    if (!ins.empty() && !outs.empty()) { in = ins.front(); out = outs.front(); return true; }
+    return false;
+}
+// The card saved can still be opened (input and output)?
+static bool devicesPresent(const std::string& in, const std::string& out, int ch) {
+    if (in.empty() || out.empty()) return false;
+    return probeDevice(in, SND_PCM_STREAM_CAPTURE, ch).ok && probeDevice(out, SND_PCM_STREAM_PLAYBACK, ch).ok;
+}
+
 // ---- List of sound cards ----
 static std::string cardsJson(const Engine& eng, bool engineOpen) {
     std::ostringstream o;
@@ -567,7 +598,8 @@ static void usage() {
     std::printf(
         "vc-live — real-time declick + decrackle, with a control page\n\n"
         "Usage: vc-live [options]\n"
-        "  -d, --device DEV    sound card for input AND output (default hw:0,0)\n"
+        "  -d, --device DEV    sound card for input AND output (default: chosen automatically,\n"
+        "                      a USB card with an input and an output first)\n"
         "  --in DEV / --out DEV  input and output on different cards\n"
         "  -r, --rate HZ       44100, 48000 (default), 88200, 96000 (176400, 192000 if the card and the Pi keep up)\n"
         "  --sens N            sensitivity 0..5, declick and decrackle together (default 3, 0 = off)\n"
@@ -628,7 +660,7 @@ int main(int argc, char** argv) {
     std::string webFile = "/usr/local/share/vinylclean/index.html";
     int httpPort = 8080, period = 0, threads = 2;
     std::string recDir = defaultRecDir();
-    bool quiet = false, save = true;
+    bool quiet = false, save = true, devForced = false;
 
     // 1) Settings file (if it exists), 2) command-line options.
     for (int i = 1; i + 1 < argc; ++i) if (!std::strcmp(argv[i], "--settings")) settingsPath = argv[i + 1];
@@ -655,9 +687,9 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto next = [&]() -> std::string { if (i + 1 >= argc) { usage(); std::exit(1); } return argv[++i]; };
-        if (a == "-d" || a == "--device") { st.inDev = st.outDev = next(); }
-        else if (a == "--in") st.inDev = next();
-        else if (a == "--out") st.outDev = next();
+        if (a == "-d" || a == "--device") { st.inDev = st.outDev = next(); devForced = true; }
+        else if (a == "--in") { st.inDev = next(); devForced = true; }
+        else if (a == "--out") { st.outDev = next(); devForced = true; }
         else if (a == "-r" || a == "--rate") st.rate = unsigned(std::atoi(next().c_str()));
         else if (a == "--sens") { const int v = std::atoi(next().c_str()); st.declick = declickIntensityForSens(v); st.decrackle = decrackleIntensityForSens(v); }
         else if (a == "--declick-sens") st.declick = declickIntensityForSens(std::atoi(next().c_str()));
@@ -717,6 +749,8 @@ int main(int argc, char** argv) {
     // State shared with the web thread (lock: never in the audio thread).
     std::mutex stMutex;
     Settings pending;
+    std::atomic<bool> checkReq{false};   // "Check" button
+    std::string powerReq;                // "reboot" / "poweroff" (under stMutex)
     std::atomic<bool> reconfig{false}, dirty{false}, wantCards{false}, changed{false}, sideNew{false}, floorNew{false}, wantSides{true}, sidesClear{false};
     // History of the sides, next to the settings file.
     const std::string sidesPath = settingsPath.substr(0, settingsPath.rfind('/') + 1) + "sides.txt";
@@ -795,6 +829,14 @@ int main(int argc, char** argv) {
             wantSides = true;
         } else if (cmd == "sides_clear") {
             sidesClear = true;
+        } else if (cmd == "audio_restart") {   // "Restart the sound" button: card closed and opened again
+            std::lock_guard<std::mutex> lk(stMutex);
+            pending = st; reconfig = true;
+        } else if (cmd == "check") {
+            checkReq = true;
+        } else if (cmd == "power") {           // "Restart the Pi" / "Shut down the Pi"
+            const std::string what = j.str("what");
+            if (what == "reboot" || what == "poweroff") { std::lock_guard<std::mutex> lk(stMutex); powerReq = what; }
         } else if (cmd == "side_new") {
             sideNew = true;              // "New side": the dynamics of the side start again
         } else if (cmd == "ad_side") {
@@ -856,6 +898,23 @@ int main(int argc, char** argv) {
     levels.reset(st.rate);
     auto lastLoud = std::chrono::steady_clock::now();
     Settings good = st;  // last audio configuration that worked
+    unsigned autoRestarts = 0;                  // sound card stuck → restarted (watchdog)
+    std::thread checkTh;
+    std::atomic<bool> checkRunning{false}, checkDone{false};
+    std::string checkResult;
+    // Card chosen automatically: first start, or the card saved is not there any more.
+    auto chooseCard = [&]() -> bool {
+        if (devForced) return false;
+        std::string i, o;
+        { std::lock_guard<std::mutex> lk(stMutex); if (devicesPresent(st.inDev, st.outDev, 2)) return false; }
+        if (!autoDevices(i, o, 2)) return false;
+        std::lock_guard<std::mutex> lk(stMutex);
+        if (i == st.inDev && o == st.outDev) return false;
+        if (!quiet) std::printf("\nSound card chosen automatically: %s / %s\n", i.c_str(), o.c_str());
+        st.inDev = i; st.outDev = o; dirty = true;
+        return true;
+    };
+    chooseCard();
     if (!openEngine(st)) {
         std::printf("Error: %s\n", lastError.c_str());
         if (httpPort <= 0) return 1;
@@ -1044,8 +1103,86 @@ int main(int argc, char** argv) {
         if (engineOpen && sh.failed) { eng.stopThread(); eng.close(); engineOpen = false; { std::lock_guard<std::mutex> lk(stMutex); lastError = "sound card error"; } }
         if (!engineOpen && now - lastRetry > std::chrono::seconds(3)) {
             lastRetry = now;
+            chooseCard();   // unplugged and plugged into another port: other card number
             Settings want; { std::lock_guard<std::mutex> lk(stMutex); want = st; }
             if (openEngine(want)) good = want;
+        }
+        // Watchdog: no sound processed for 5 s although the card is open (card stuck, as
+        // in "the output of the sound card is not running"): closed and opened again.
+        // Also when the output stays stopped (not running) for 5 s while the sound flows.
+        {
+            static unsigned long long lastBlocks = 0;
+            static auto lastMove = now, lastOutOk = now;
+            const unsigned long long bl = sh.blocks.load(std::memory_order_relaxed);
+            if (!engineOpen || bl != lastBlocks) { lastBlocks = bl; lastMove = now; }
+            bool outOk = true;
+            if (engineOpen && eng.play) {
+                const snd_pcm_state_t ps = snd_pcm_state(eng.play);
+                outOk = ps == SND_PCM_STATE_RUNNING || ps == SND_PCM_STATE_PREPARED;
+            }
+            if (!engineOpen || outOk) lastOutOk = now;
+            const bool stuck = now - lastMove > std::chrono::seconds(5), outStopped = now - lastOutOk > std::chrono::seconds(5);
+            if ((stuck || outStopped) && !reconfig.load()) {
+                lastMove = lastOutOk = now;
+                ++autoRestarts;
+                if (!quiet) std::printf("\nThe sound card is stuck (%s): restarted.\n", stuck ? "no sound" : "output stopped");
+                if (stuck && eng.cap) snd_pcm_drop(eng.cap);   // wakes up the sound thread waiting for the card
+                std::lock_guard<std::mutex> lk(stMutex);
+                pending = st; reconfig = true;
+            }
+        }
+        // "Check" (Advanced → System): in a thread at the lowest priority.
+        if (checkReq.exchange(false) && !checkRunning) {
+            CheckInput ci;
+            {
+                std::lock_guard<std::mutex> lk(stMutex);
+                ci.rate = engineOpen ? eng.cfg.rate : st.rate;
+                ci.prm.declick.intensity = st.declick; ci.prm.decrackle.intensity = st.decrackle;
+                ci.prm.declick.maxClickMs = st.maxClick; ci.prm.declick.protect = ci.prm.decrackle.protect = st.protect;
+                ci.prm.declick.multiband = ci.prm.decrackle.multiband = st.multiband;
+                ci.prm.declick.stereo = ci.prm.decrackle.stereo = st.stereo;
+                ci.inDev = st.inDev; ci.outDev = st.outDev;
+            }
+            ci.engineOpen = engineOpen;
+            ci.outState = (engineOpen && eng.play) ? snd_pcm_state_name(snd_pcm_state(eng.play)) : "";
+            ci.format = engineOpen ? eng.fmt.name : "";
+            ci.xruns = sh.xruns.load(); ci.restarts = autoRestarts;
+            ci.loadAvg = sh.load.load(); ci.loadMax = sh.loadMax.load();
+#ifdef VC_RECORD
+            ci.recDir = recDir;
+            { const std::string uj = usb.json(); const size_t a = uj.find("\"state\":\""); if (a != std::string::npos) ci.usbState = uj.substr(a + 9, uj.find('"', a + 9) - a - 9); }
+#endif
+            checkRunning = true;
+            if (checkTh.joinable()) checkTh.join();
+            checkTh = std::thread([&, ci] {
+                const std::string r = runChecks(ci);
+                std::lock_guard<std::mutex> lk(stMutex);
+                checkResult = r; checkDone = true;
+            });
+        }
+        if (checkDone.exchange(false)) {
+            checkRunning = false;
+            std::string r; { std::lock_guard<std::mutex> lk(stMutex); r = checkResult; }
+            if (httpPort > 0) web.broadcast("{\"type\":\"check\",\"items\":" + r + "}");
+        }
+        // "Restart the Pi" / "Shut down the Pi": the recording is saved, the settings
+        // written, then the helper (sudo) asks the system.
+        {
+            std::string what; { std::lock_guard<std::mutex> lk(stMutex); what.swap(powerReq); }
+            if (!what.empty()) {
+#ifdef VC_RECORD
+                if (rec.recording()) recStop("stop_quit");
+#endif
+                std::string js; { std::lock_guard<std::mutex> lk(stMutex); js = settingsToJson(st); }
+                if (save) { mkdirs(settingsPath); std::ofstream f(settingsPath); if (f) f << js << "\n"; }
+                ::sync();
+                const std::string cmd = "sudo -n /usr/local/lib/vinylclean/vc-power " + what + " 2>&1";
+                std::string out;
+                int rc = -1;
+                if (FILE* p = ::popen(cmd.c_str(), "r")) { char b[256]; while (std::fgets(b, sizeof b, p)) out += b; rc = ::pclose(p); }
+                if (httpPort > 0) web.broadcast(std::string("{\"type\":\"power\",\"what\":\"") + what + "\",\"ok\":" + (rc == 0 ? "true" : "false") + "}");
+                if (!quiet) std::printf("\n%s: %s\n", what.c_str(), rc == 0 ? "asked to the system" : out.c_str());
+            }
         }
         // Loudness and dynamic range (computed once per second).
         { SideItem it; while (sh.side.pop(it)) side.add(it); }
@@ -1177,14 +1314,15 @@ int main(int argc, char** argv) {
             std::snprintf(b, sizeof b,
                           "{\"type\":\"status\",\"running\":%s,\"inL\":%.1f,\"inR\":%.1f,\"outL\":%.1f,\"outR\":%.1f,"
                           "\"sat\":%s,\"clicks\":%llu,\"crackles\":%llu,\"load\":%.1f,\"loadMax\":%.1f,\"xruns\":%u,"
-                          "\"rate\":%u,\"outState\":\"%s\",\"format\":\"%s\",\"latency\":%.0f,\"rt\":%s,\"error\":\"%s\",\"clients\":%d}",
+                          "\"rate\":%u,\"outState\":\"%s\",\"format\":\"%s\",\"latency\":%.0f,\"rt\":%s,\"error\":\"%s\",\"clients\":%d,"
+                          "\"sys\":true,\"checkOn\":%s,\"restarts\":%u}",
                           engineOpen ? "true" : "false", db(pi[0]), db(pi[1]), db(po[0]), db(po[1]),
                           satRecent ? "true" : "false", sh.repaired.load(), sh.crackles.load(),
                           (double)sh.load.load(), (double)sh.loadMax.load(), sh.xruns.load(),
                           engineOpen ? eng.cfg.rate : 0u, (engineOpen && eng.play) ? snd_pcm_state_name(snd_pcm_state(eng.play)) : "",
                           engineOpen ? eng.fmt.name : "",
                           engineOpen ? 1000.0 * (eng.dec.latency() + eng.buffer) / eng.cfg.rate : 0.0,
-                          sh.rtOk ? "true" : "false", jsonEscape(err).c_str(), web.clients());
+                          sh.rtOk ? "true" : "false", jsonEscape(err).c_str(), web.clients(), checkRunning ? "true" : "false", autoRestarts);
             std::string full = b;
             full.insert(full.size() - 1, recJs);
             {
@@ -1244,6 +1382,7 @@ int main(int argc, char** argv) {
 #ifdef VC_RECORD
     if (rec.recording()) { rec.stop(); if (!quiet) std::printf("\nRecording finished and closed cleanly.\n"); }
 #endif
+    if (checkTh.joinable()) checkTh.join();
     if (engineOpen) { eng.stopThread(); eng.close(); }
     web.stop();
     if (tty) { tcsetattr(0, TCSANOW, &oldt); std::printf("\n"); }

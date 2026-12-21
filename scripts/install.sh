@@ -1,11 +1,18 @@
 #!/bin/bash
 # vinylclean — installation on the Raspberry Pi (or any Debian/Ubuntu Linux).
 #
-#   ./scripts/install.sh            build, test and install the tools
+#   ./scripts/install.sh            build and install the tools
 #   ./scripts/install.sh --service  same + start vc-live automatically at boot
+#   ./scripts/install.sh --tests    also run the automatic tests (long: 10 to 30 min on a Pi);
+#                                   a quick check is in the page: Advanced → System → Check
 #   ./scripts/kiosk-install.sh      (afterwards, optional) touchscreen
 set -e
 cd "$(dirname "$0")/.."
+
+SERVICE=0; TESTS=0
+for a in "$@"; do
+    case "$a" in --service) SERVICE=1 ;; --tests) TESTS=1 ;; esac
+done
 
 echo "=== 1/4  Required packages ==="
 sudo apt-get update
@@ -15,7 +22,8 @@ echo "=== 2/4  Build (a few minutes on a Pi 3B+) ==="
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j2
 
-echo "=== 3/4  Automatic tests ==="
+if [ "$TESTS" = 1 ]; then
+echo "=== 3/4  Automatic tests (long) ==="
 ./build/vc-tests --quick
 ./build/vc-tests-crackle --quick
 ./build/vc-tests-loudness
@@ -24,28 +32,32 @@ echo "=== 3/4  Automatic tests ==="
 ./build/vc-tests-antidist
 ./build/vc-tests-side
 ./build/vc-tests-drift
+else
+echo "=== 3/4  Automatic tests: skipped (./scripts/install.sh --tests to run them; quick check in the page) ==="
+fi
 
 echo "=== 4/4  Install into /usr/local/bin ==="
 sudo cmake --install build --prefix /usr/local
 echo "Installed: vc-live, vc-file, vc-bench, vc-tests, vc-tests-crackle, vc-tests-loudness, vc-tests-rec, vc-tests-riaa, vc-tests-antidist, vc-tests-side, vc-tests-drift"
 echo "Control page: /usr/local/share/vinylclean/index.html (editable, reloaded every time it is opened)"
 
-# USB key: Raspberry Pi OS Lite does not mount USB keys by itself. A small helper
-# (mount / eject only, USB disks only) may be run by this user through sudo,
-# nothing else.
-USB_USER="${SUDO_USER:-$USER}"
+# Two small helpers that this user may run through sudo, and nothing else:
+#  - vc-usb: mount / eject USB keys (Raspberry Pi OS Lite does not do it);
+#  - vc-power: "Restart the Pi" / "Shut down the Pi" buttons of the page.
+HELP_USER="${SUDO_USER:-$USER}"
 sudo install -d -m 755 /usr/local/lib/vinylclean
 sudo install -m 755 -o root -g root scripts/vc-usb /usr/local/lib/vinylclean/vc-usb
-echo "${USB_USER} ALL=(root) NOPASSWD: /usr/local/lib/vinylclean/vc-usb" > /tmp/vinylclean-usb.sudoers
+sudo install -m 755 -o root -g root scripts/vc-power /usr/local/lib/vinylclean/vc-power
+echo "${HELP_USER} ALL=(root) NOPASSWD: /usr/local/lib/vinylclean/vc-usb, /usr/local/lib/vinylclean/vc-power" > /tmp/vinylclean-usb.sudoers
 if sudo visudo -cf /tmp/vinylclean-usb.sudoers > /dev/null; then
     sudo install -m 440 -o root -g root /tmp/vinylclean-usb.sudoers /etc/sudoers.d/vinylclean-usb
-    echo "USB key: allowed for ${USB_USER} (mount / eject)"
+    echo "USB key and power buttons: allowed for ${HELP_USER}"
 fi
 rm -f /tmp/vinylclean-usb.sudoers
 # exFAT / NTFS keys: the tools are small; FAT32 and ext4 need nothing.
 sudo apt-get install -y exfatprogs ntfs-3g > /dev/null 2>&1 || true
 
-if [ "$1" = "--service" ]; then
+if [ "$SERVICE" = 1 ]; then
     echo "=== Automatic start service ==="
     USER_NAME="${SUDO_USER:-$USER}"
     if [ ! -f /etc/default/vinylclean ]; then

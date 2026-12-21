@@ -127,6 +127,16 @@
   .recstate .live { width: 12px; height: 12px; border-radius: 50%; background: var(--bad); animation: blink 1s infinite; }
   @keyframes blink { 50% { opacity: .25; } }
   .reclist { list-style: none; margin: 0; padding: 0; }
+  .sysbtns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .sysbtns .btn { flex: 1 1 30%; margin: 0; min-width: 110px; }
+  .sysbtns .btn.confirm { background: var(--warn); border-color: var(--warn); color: #1a1408; }
+  #chkBox { margin-top: 10px; }
+  #chkBox > summary { cursor: pointer; font-weight: 600; }
+  .chk { list-style: none; margin: 10px 0 0; padding: 0; }
+  .chk li { display: flex; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.35; }
+  .chk li .ic { flex: 0 0 1.3em; text-align: center; }
+  .chk li.warn { color: var(--warn); }
+  .chk li.bad { color: var(--bad, #ff6b6b); }
   .usbbox { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; }
   .usbline { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }
   .usbline.warn { color: var(--warn); }
@@ -446,6 +456,19 @@
           </div>
         </div>
       </div>
+      <h3 class="sub" data-i18n="sys.title"></h3>
+      <div class="sysbtns">
+        <button class="btn" id="sysAudio" data-i18n="sys.audio"></button>
+        <button class="btn pi" id="sysReboot" data-i18n="sys.reboot" hidden></button>
+        <button class="btn pi" id="sysOff" data-i18n="sys.off" hidden></button>
+      </div>
+      <p class="note" id="sysNote" data-i18n="sys.note"></p>
+      <details id="chkBox" class="pi" hidden>
+        <summary data-i18n="chk.title"></summary>
+        <p class="note" data-i18n="chk.note"></p>
+        <button class="btn" id="chkRun" data-i18n="chk.run"></button>
+        <ul class="chk" id="chkList"></ul>
+      </details>
     </details>
   </section>
 
@@ -614,6 +637,37 @@ const I18N = {
     "rec.m.del_current": "The recording in progress cannot be deleted.", "rec.m.del_fail": "Cannot delete: {0}", "rec.m.del_ok": "Deleted: {0}",
     "recs.title": "My recordings", "recs.empty": "No recordings yet.", "recs.live": "● recording · ",
     "recs.download": "⬇ Download", "recs.delete": "🗑 Delete", "recs.confirm": "Delete?",
+    "sys.title": "System", "sys.audio": "🔄 Restart the sound", "sys.reboot": "↻ Restart the Pi", "sys.off": "⏻ Shut down the Pi",
+    "sys.confirm.reboot": "Confirm: restart?", "sys.confirm.off": "Confirm: shut down?",
+    "sys.note": "Restart the sound: the sound card is closed and opened again with the same settings (if the sound stopped). The program also does it by itself when the card is stuck for 5 s.",
+    "sys.audio.done": "Sound restarted.",
+    "sys.power.reboot": "The Pi is restarting… the page will come back by itself in about a minute.",
+    "sys.power.poweroff": "The Pi is shutting down. Wait until its green light stops blinking (about 20 s) before unplugging the power.",
+    "sys.power.fail": "Not possible: run ./scripts/install.sh --service again on the Pi (it allows these buttons).",
+    "chk.title": "Check", "chk.run": "Run the check", "chk.running": "Checking… (about 10 to 30 s, the sound is not disturbed)",
+    "chk.note": "Power supply, temperature, sound card, speed of the Pi with your settings, self-test of the cleaning, free space. (Replaces the long tests of the installation.)",
+    "chk.model": "{0} — {1} cores, {2} MB of memory.",
+    "chk.power.ok": "Power supply: fine (no under-voltage since start-up).",
+    "chk.power.now": "Power supply too weak right now: the Pi slows down and the sound can skip. Use the official power supply (Pi 4: USB-C 5.1 V / 3 A; Pi 5: 5.1 V / 5 A).",
+    "chk.power.past": "The power supply has been too weak since start-up (code {0}): the sound may have skipped. A stronger power supply is advised.",
+    "chk.power.thNow": "The processor is slowed down right now (heat or power supply).",
+    "chk.power.thPast": "The processor has been slowed down since start-up (heat or power supply).",
+    "chk.temp.ok": "Temperature: {0} °C.", "chk.temp.warn": "Temperature: {0} °C — hot, give the case some air.", "chk.temp.bad": "Temperature: {0} °C — too hot: the Pi slows down. Ventilate it.",
+    "chk.card.ok": "Sound card: {0} → {1}, {2} Hz, {3}. Dropouts: {4}. Automatic restarts: {5}.",
+    "chk.card.warn": "Sound card: {0} → {1}, {2} Hz, {3}. Dropouts: {4}. Automatic restarts: {5}. Output: {6}.",
+    "chk.card.bad": "Sound card: not open ({0}). Plug it in, or choose it in “Sound card and quality”.",
+    "chk.load.ok": "Live load: {0} % on average, {1} % at worst (of one core).", "chk.load.warn": "Live load: {0} % on average, {1} % at worst: close to the limit, dropouts possible.",
+    "chk.bench.ok": "Speed test at {0} kHz with your settings: {1} % of one core for both channels — plenty of room.",
+    "chk.bench.warn": "Speed test at {0} kHz with your settings: {1} % of one core for both channels — tight.",
+    "chk.bench.bad": "Speed test at {0} kHz with your settings: {1} % of one core — too slow: lower the rate or the sensitivity.",
+    "chk.quality.ok": "Self-test of the cleaning: passed ({0} %, expected {1} % on this difficult test).",
+    "chk.quality.bad": "Self-test of the cleaning: abnormal result ({0} % instead of {1} %): install the program again.",
+    "chk.bench96.ok": "96 kHz: possible with your settings ({0} % of one core).", "chk.bench96.warn": "96 kHz: too tight with your settings ({0} % of one core).",
+    "chk.disk.ok": "SD card: {0} GB free.", "chk.disk.warn": "SD card: only {0} GB free.", "chk.disk.bad": "SD card: almost full ({0} GB free).",
+    "chk.usb.info": "USB key: {0}.", "chk.usb.warn": "USB key: could not be opened.",
+    "chk.usb.none": "not plugged in", "chk.usb.ready": "ready", "chk.usb.mounting": "getting ready", "chk.usb.ejected": "ejected", "chk.usb.ejecting": "ejecting", "chk.usb.failed": "error",
+    "chk.helpers.ok": "Restart / Shut down buttons and USB key: installed.",
+    "chk.helpers.warn": "Restart / Shut down buttons and USB key: not installed, run ./scripts/install.sh --service again on the Pi.",
     "rec.to": "Record to", "rec.to.sd": "SD card", "rec.to.usb": "USB key", "rec.to.none": "not plugged in",
     "usb.none": "Plug a USB key into the Pi to copy your recordings onto it (or to record onto it).",
     "usb.mounting": "USB key found, getting it ready…",
@@ -747,6 +801,37 @@ const I18N = {
     "rec.m.del_current": "On ne peut pas supprimer l'enregistrement en cours.", "rec.m.del_fail": "Suppression impossible : {0}", "rec.m.del_ok": "Supprimé : {0}",
     "recs.title": "Mes enregistrements", "recs.empty": "Aucun enregistrement pour l'instant.", "recs.live": "● en cours · ",
     "recs.download": "⬇ Télécharger", "recs.delete": "🗑 Supprimer", "recs.confirm": "Supprimer ?",
+    "sys.title": "Système", "sys.audio": "🔄 Relancer le son", "sys.reboot": "↻ Redémarrer le Pi", "sys.off": "⏻ Éteindre le Pi",
+    "sys.confirm.reboot": "Confirmer : redémarrer ?", "sys.confirm.off": "Confirmer : éteindre ?",
+    "sys.note": "Relancer le son : la carte son est fermée puis rouverte avec les mêmes réglages (si le son s'est arrêté). Le programme le fait aussi tout seul quand la carte reste bloquée 5 s.",
+    "sys.audio.done": "Son relancé.",
+    "sys.power.reboot": "Le Pi redémarre… la page reviendra toute seule dans une minute environ.",
+    "sys.power.poweroff": "Le Pi s'éteint. Attends que sa petite lumière verte arrête de clignoter (environ 20 s) avant de débrancher l'alimentation.",
+    "sys.power.fail": "Impossible : relance ./scripts/install.sh --service sur le Pi (il autorise ces boutons).",
+    "chk.title": "Vérification", "chk.run": "Lancer la vérification", "chk.running": "Vérification… (10 à 30 s environ, le son n'est pas dérangé)",
+    "chk.note": "Alimentation, température, carte son, vitesse du Pi avec tes réglages, auto-test du nettoyage, place libre. (Remplace les longs tests de l'installation.)",
+    "chk.model": "{0} — {1} cœurs, {2} Mo de mémoire.",
+    "chk.power.ok": "Alimentation : correcte (aucune sous-tension depuis le démarrage).",
+    "chk.power.now": "Alimentation trop faible en ce moment : le Pi ralentit et le son peut sauter. Prends l'alimentation officielle (Pi 4 : USB-C 5,1 V / 3 A ; Pi 5 : 5,1 V / 5 A).",
+    "chk.power.past": "L'alimentation a manqué depuis le démarrage (code {0}) : le son a pu sauter. Une alimentation plus solide est conseillée.",
+    "chk.power.thNow": "Le processeur est bridé en ce moment (chaleur ou alimentation).",
+    "chk.power.thPast": "Le processeur a été bridé depuis le démarrage (chaleur ou alimentation).",
+    "chk.temp.ok": "Température : {0} °C.", "chk.temp.warn": "Température : {0} °C — chaud, aère le boîtier.", "chk.temp.bad": "Température : {0} °C — trop chaud : le Pi ralentit. Ventile-le.",
+    "chk.card.ok": "Carte son : {0} → {1}, {2} Hz, {3}. Coupures : {4}. Relances automatiques : {5}.",
+    "chk.card.warn": "Carte son : {0} → {1}, {2} Hz, {3}. Coupures : {4}. Relances automatiques : {5}. Sortie : {6}.",
+    "chk.card.bad": "Carte son : pas ouverte ({0}). Branche-la, ou choisis-la dans « Carte son et qualité ».",
+    "chk.load.ok": "Charge en direct : {0} % en moyenne, {1} % au pire (d'un cœur).", "chk.load.warn": "Charge en direct : {0} % en moyenne, {1} % au pire : près de la limite, coupures possibles.",
+    "chk.bench.ok": "Test de vitesse à {0} kHz avec tes réglages : {1} % d'un cœur pour les deux canaux — large marge.",
+    "chk.bench.warn": "Test de vitesse à {0} kHz avec tes réglages : {1} % d'un cœur pour les deux canaux — juste.",
+    "chk.bench.bad": "Test de vitesse à {0} kHz avec tes réglages : {1} % d'un cœur — trop lent : baisse la fréquence ou la sensibilité.",
+    "chk.quality.ok": "Auto-test du nettoyage : réussi ({0} %, attendu {1} % sur ce test difficile).",
+    "chk.quality.bad": "Auto-test du nettoyage : résultat anormal ({0} % au lieu de {1} %) : réinstalle le programme.",
+    "chk.bench96.ok": "96 kHz : possible avec tes réglages ({0} % d'un cœur).", "chk.bench96.warn": "96 kHz : trop juste avec tes réglages ({0} % d'un cœur).",
+    "chk.disk.ok": "Carte SD : {0} Go libres.", "chk.disk.warn": "Carte SD : seulement {0} Go libres.", "chk.disk.bad": "Carte SD : presque pleine ({0} Go libres).",
+    "chk.usb.info": "Clé USB : {0}.", "chk.usb.warn": "Clé USB : impossible de l'ouvrir.",
+    "chk.usb.none": "pas branchée", "chk.usb.ready": "prête", "chk.usb.mounting": "en préparation", "chk.usb.ejected": "éjectée", "chk.usb.ejecting": "éjection", "chk.usb.failed": "erreur",
+    "chk.helpers.ok": "Boutons Redémarrer / Éteindre et clé USB : installés.",
+    "chk.helpers.warn": "Boutons Redémarrer / Éteindre et clé USB : pas installés, relance ./scripts/install.sh --service sur le Pi.",
     "rec.to": "Enregistrer sur", "rec.to.sd": "Carte SD", "rec.to.usb": "Clé USB", "rec.to.none": "pas branchée",
     "usb.none": "Branche une clé USB sur le Pi pour y copier tes enregistrements (ou pour enregistrer dessus).",
     "usb.mounting": "Clé USB trouvée, préparation…",
@@ -872,6 +957,8 @@ function connect() {
     else if (m.type === "cards") { cards = m.cards; fillCards(); }
     else if (m.type === "recs") { recs = m; if (m.usb) U = m.usb; renderRecs(); renderUsb(); }
     else if (m.type === "usb") { U = m.usb; renderUsb(); }
+    else if (m.type === "check") { CHK = m.items; renderCheck(); }
+    else if (m.type === "power") { $("sysNote").textContent = t(m.ok ? "sys.power." + m.what : "sys.power.fail"); $("sysNote").className = "note warn"; }
     else if (m.type === "sides") { sides = m.items || []; renderSides(); }
   };
 }
@@ -1277,6 +1364,52 @@ $("recStart").addEventListener("click", () => { send({cmd: "rec_start", name: $(
 $("recStop").addEventListener("click", () => { send({cmd: "rec_stop"}); });
 $("recName").addEventListener("keydown", e => { if (e.key === "Enter" && !$("recStart").disabled) $("recStart").click(); });
 
+// ---- System (Advanced): restart the sound, restart / shut down the Pi, check ----
+let CHK = null, audioRestartAt = 0;
+function renderSys() {
+  const pi = !!St.sys;   // vc-live on the Pi (the desktop version: restart the sound only)
+  for (const el of document.querySelectorAll(".pi")) el.hidden = !pi;
+  $("chkRun").disabled = !!St.checkOn;
+  if (St.checkOn) $("chkRun").textContent = t("chk.running");
+  else $("chkRun").textContent = t("chk.run");
+  if (audioRestartAt && St.running && Date.now() - audioRestartAt > 1500) {
+    audioRestartAt = 0; $("sysNote").textContent = t("sys.audio.done"); $("sysNote").className = "note";
+  }
+}
+function renderCheck() {
+  const ul = $("chkList");
+  ul.innerHTML = "";
+  for (const it of CHK || []) {
+    const v = it.v || [];
+    let key = "chk." + it.id + "." + it.lvl;
+    if (it.id === "power") key = "chk.power." + v[1];
+    if (it.id === "model") key = "chk.model";
+    let args = v.map(a => /^-?\d+\.\d+$/.test(a) ? fr(+a, 1) : a);
+    if (it.id === "usb") args = [t("chk.usb." + v[0])];
+    if (it.id === "card" && it.lvl === "bad") args = [v[0] || "—"];
+    const li = document.createElement("li");
+    li.className = it.lvl;
+    li.innerHTML = '<span class="ic">' + ({ok: "✓", warn: "⚠", bad: "✗", info: "ℹ"}[it.lvl] || "•") + '</span><span></span>';
+    li.lastChild.textContent = t(key, ...args);
+    ul.appendChild(li);
+  }
+}
+$("chkRun").addEventListener("click", () => { send({cmd: "check"}); St.checkOn = true; renderSys(); });
+$("sysAudio").addEventListener("click", () => {
+  send({cmd: "audio_restart"}); audioRestartAt = Date.now();
+  $("sysNote").textContent = t("changingCard"); $("sysNote").className = "note";
+});
+for (const [id, what] of [["sysReboot", "reboot"], ["sysOff", "poweroff"]]) {
+  const b = $(id);
+  let armed = 0;
+  b.addEventListener("click", () => {
+    if (Date.now() - armed < 4000) { armed = 0; b.classList.remove("confirm"); b.textContent = t(id === "sysOff" ? "sys.off" : "sys.reboot"); send({cmd: "power", what}); return; }
+    armed = Date.now();
+    b.classList.add("confirm"); b.textContent = t(id === "sysOff" ? "sys.confirm.off" : "sys.confirm.reboot");
+    setTimeout(() => { if (armed && Date.now() - armed >= 4000) { armed = 0; b.classList.remove("confirm"); b.textContent = t(id === "sysOff" ? "sys.off" : "sys.reboot"); } }, 4100);
+  });
+}
+
 // ---- USB key (Raspberry Pi only: the desktop version sends no "usb") ----
 let U = null;
 function renderUsb() {
@@ -1318,7 +1451,7 @@ function errText(e) {
 function status() {
   if (St.running === undefined) return;
   recStatus(); adStatus();
-  levelsStatus(); sensSuggest();
+  levelsStatus(); sensSuggest(); renderSys();
   $("sat").classList.toggle("show", !!St.sat);
   $("satPhono").classList.toggle("show", !!St.satPhono);
   let e = errText(St.error || "");

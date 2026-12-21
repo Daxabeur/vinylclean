@@ -1,0 +1,11 @@
+#!/bin/bash
+# vinylclean — "Restart the Pi" / "Shut down the Pi" buttons of the control page.
+# Run as root through sudo, nothing else: installed by ./scripts/install.sh into
+# /usr/local/lib/vinylclean/vc-power, with a sudoers rule for this script only.
+set -u
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+case "${1:-}" in
+    reboot)   systemctl reboot ;;
+    poweroff) systemctl poweroff ;;
+    *) echo "usage: vc-power reboot | poweroff"; exit 2 ;;
+esac
