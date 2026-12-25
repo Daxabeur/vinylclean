@@ -101,6 +101,8 @@ Un seul programme peut utiliser la carte son à la fois : arrête d'abord tout a
 - **Relancer le son** : la carte son est fermée puis rouverte avec les mêmes réglages, quand le son s'est arrêté (ce que
   faisait « Appliquer » dans « Carte son et qualité »). Le programme le fait maintenant aussi **tout seul** quand aucun son
   n'a été traité pendant 5 s, ou quand la sortie de la carte reste arrêtée 5 s ; la vérification dit combien de fois.
+- **Au démarrage**, la carte est aussi rouverte toute seule 10 s et 30 s après sa première ouverture (certaines cartes
+  USB tournent mais restent muettes avant cela). Une très courte coupure à ces deux moments est normale.
 - **Redémarrer le Pi** / **Éteindre le Pi** (deux appuis pour confirmer) : un enregistrement en cours est d'abord
   sauvegardé. Après l'arrêt, attends que la lumière verte du Pi arrête de clignoter avant de le débrancher.
 - **Vérification** : en 10 à 30 s, sans déranger le son — le Pi (modèle, mémoire), l'**alimentation** (sous-tension et

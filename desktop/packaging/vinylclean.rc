@@ -11,8 +11,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "vinylclean - vinyl declick, decrackle and phono preamp"
       VALUE "ProductName", "vinylclean"
-      VALUE "FileVersion", "1.14.0"
-      VALUE "ProductVersion", "1.14.0"
+      VALUE "FileVersion", "1.14.1"
+      VALUE "ProductVersion", "1.14.1"
       VALUE "LegalCopyright", "MIT License"
     END
   END

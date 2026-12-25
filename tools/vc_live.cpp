@@ -899,6 +899,10 @@ int main(int argc, char** argv) {
     auto lastLoud = std::chrono::steady_clock::now();
     Settings good = st;  // last audio configuration that worked
     unsigned autoRestarts = 0;                  // sound card stuck → restarted (watchdog)
+    // Just after start-up, some USB cards run but stay silent until they are opened
+    // again: the card is reopened twice, 10 s and 30 s after it was first opened.
+    int bootReopens = 0;
+    std::chrono::steady_clock::time_point bootOpened{};
     std::thread checkTh;
     std::atomic<bool> checkRunning{false}, checkDone{false};
     std::string checkResult;
@@ -1129,6 +1133,22 @@ int main(int argc, char** argv) {
                 if (stuck && eng.cap) snd_pcm_drop(eng.cap);   // wakes up the sound thread waiting for the card
                 std::lock_guard<std::mutex> lk(stMutex);
                 pending = st; reconfig = true;
+            }
+        }
+        // Reopening after start-up (see bootReopens). Never during a recording.
+        if (engineOpen && bootReopens < 2) {
+            if (bootOpened == std::chrono::steady_clock::time_point{}) bootOpened = now;
+            bool busy = false;
+#ifdef VC_RECORD
+            busy = rec.recording();
+#endif
+            if (now - bootOpened > std::chrono::seconds(bootReopens == 0 ? 10 : 30) && !reconfig.load()) {
+                ++bootReopens;
+                if (!busy) {
+                    if (!quiet) std::printf("\nStart-up: sound card opened again.\n");
+                    std::lock_guard<std::mutex> lk(stMutex);
+                    pending = st; reconfig = true;
+                }
             }
         }
         // "Check" (Advanced → System): in a thread at the lowest priority.
