@@ -16,6 +16,7 @@
 #include "presets.h"
 #include "web_server.h"
 #include "index_html.h"
+#include <fcntl.h>
 #include <alsa/asoundlib.h>
 #include <algorithm>
 #include <atomic>
@@ -653,6 +654,20 @@ static void mkdirs(const std::string& path) {
         if (path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
 }
 
+// Settings written so that they survive a power cut: a new file, forced onto the
+// card, then put in place of the old one in a single step.
+static void writeSettings(const std::string& path, const std::string& js) {
+    mkdirs(path);
+    const std::string tmp = path + ".tmp";
+    FILE* f = std::fopen(tmp.c_str(), "w");
+    if (!f) return;
+    bool ok = std::fprintf(f, "%s\n", js.c_str()) > 0 && std::fflush(f) == 0 && ::fsync(::fileno(f)) == 0;
+    ok = std::fclose(f) == 0 && ok;
+    if (!ok || std::rename(tmp.c_str(), path.c_str()) != 0) return;
+    const int dir = ::open(path.substr(0, path.rfind('/') + 1).c_str(), O_RDONLY | O_DIRECTORY);
+    if (dir >= 0) { ::fsync(dir); ::close(dir); }
+}
+
 int main(int argc, char** argv) {
     Shared sh;
     Settings st;
@@ -1194,7 +1209,7 @@ int main(int argc, char** argv) {
                 if (rec.recording()) recStop("stop_quit");
 #endif
                 std::string js; { std::lock_guard<std::mutex> lk(stMutex); js = settingsToJson(st); }
-                if (save) { mkdirs(settingsPath); std::ofstream f(settingsPath); if (f) f << js << "\n"; }
+                if (save) writeSettings(settingsPath, js);
                 ::sync();
                 const std::string cmd = "sudo -n /usr/local/lib/vinylclean/vc-power " + what + " 2>&1";
                 std::string out;
@@ -1297,10 +1312,7 @@ int main(int argc, char** argv) {
             lastSave = now;
             dirty = false;
             std::string js; { std::lock_guard<std::mutex> lk(stMutex); js = settingsToJson(st); }
-            mkdirs(settingsPath);
-            const std::string tmp = settingsPath + ".tmp";
-            std::ofstream f(tmp);
-            if (f) { f << js << "\n"; f.close(); std::rename(tmp.c_str(), settingsPath.c_str()); }
+            writeSettings(settingsPath, js);
         }
 
         // Recent clipping (less than 3 s).
@@ -1406,11 +1418,7 @@ int main(int argc, char** argv) {
     if (engineOpen) { eng.stopThread(); eng.close(); }
     web.stop();
     if (tty) { tcsetattr(0, TCSANOW, &oldt); std::printf("\n"); }
-    if (save) {
-        mkdirs(settingsPath);
-        std::ofstream f(settingsPath);
-        if (f) f << settingsToJson(st) << "\n";
-    }
+    if (save) writeSettings(settingsPath, settingsToJson(st));
     std::printf("Done. %llu clicks and %llu crackles repaired, %u xruns.\n", sh.repaired.load(), sh.crackles.load(), sh.xruns.load());
     return 0;
 }

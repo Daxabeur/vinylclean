@@ -102,6 +102,8 @@ Only one program can use the sound card at a time: stop any other audio software
   processed for 5 s, or when the output of the card stays stopped for 5 s; the check shows how many times.
 - **At start-up**, the card is also reopened by itself 10 s and 30 s after it was first opened (some USB cards run but
   stay silent until then). A very short cut at those two moments is normal.
+- **Settings** are saved by themselves about 2 s after a change and found again at the next start, even if the Pi was
+  simply unplugged (no button to press).
 - **Restart the Pi** / **Shut down the Pi** (two taps to confirm): a recording in progress is saved first. After a
   shutdown, wait until the green light of the Pi stops blinking before unplugging it.
 - **Check**: in 10 to 30 s, without disturbing the sound — the Pi (model, memory), the **power supply** (under-voltage
