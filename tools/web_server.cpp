@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
@@ -175,7 +176,7 @@ void WebServer::handleHttp(Client& c) {
     std::istringstream is(req);
     std::string method, path;
     is >> method >> path;
-    std::string key;
+    std::string key, origin, host;
     bool upgrade = false;
     std::string line;
     std::getline(is, line);
@@ -187,10 +188,14 @@ void WebServer::handleHttp(Client& c) {
         while (!val.empty() && val[0] == ' ') val.erase(0, 1);
         for (auto& ch : name) ch = char(std::tolower(static_cast<unsigned char>(ch)));
         if (name == "sec-websocket-key") key = val;
+        if (name == "origin") origin = val;
+        if (name == "host") host = val;
         if (name == "upgrade" && (val == "websocket" || val == "WebSocket")) upgrade = true;
     }
     const std::string base = path.substr(0, path.find('?'));
-    if (base == "/ws" && upgrade && !key.empty()) {
+    if (base == "/ws" && upgrade && !key.empty() && !originAllowed(origin, host)) {
+        c.out += "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    } else if (base == "/ws" && upgrade && !key.empty()) {
         const std::string acc = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
         uint8_t dg[20];
         sha1(reinterpret_cast<const uint8_t*>(acc.data()), acc.size(), dg);
@@ -365,7 +370,7 @@ double JsonFlat::num(const char* k, double def) const {
     for (auto& p : kv) if (p.first == k) {
         if (p.second == "true") return 1;
         if (p.second == "false") return 0;
-        char* e = nullptr; const double v = std::strtod(p.second.c_str(), &e); return (e && e != p.second.c_str()) ? v : def;
+        char* e = nullptr; const double v = std::strtod(p.second.c_str(), &e); return (e && e != p.second.c_str() && std::fabs(v) <= 1e9) ? v : def;   // no inf / nan
     }
     return def;
 }

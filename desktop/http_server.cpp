@@ -276,6 +276,13 @@ void HttpServer::serve(intptr_t s) {
     const std::string path = urlDecode(target.substr(0, q));
     const std::string query = q == std::string::npos ? "" : target.substr(q + 1);
 
+    // Another web site open in the browser must not command the program.
+    if ((path == "/ws" || method == "POST") && !vc::originAllowed(hdr["origin"], hdr["host"])) {
+        sendStr(s, response("403 Forbidden", "text/plain; charset=utf-8", "forbidden\n"));
+        closeSock(s);
+        return;
+    }
+
     // ---- WebSocket ----
     if (method == "GET" && path == "/ws" && lower(hdr["upgrade"]) == "websocket" && !hdr["sec-websocket-key"].empty()) {
         const std::string acc = hdr["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";

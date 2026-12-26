@@ -93,7 +93,13 @@ Then open **http://\<pi-name\>.local:8080** on your phone (same Wi-Fi network), 
 `http://raspberrypi.local:8080`. If it does not open, use the numeric address printed by the script
 (`hostname -I` on the Pi). Tip: "Add to home screen" turns the page into an app icon.
 
+If the `.local` name does not open on your computer, use the numeric address; giving the Pi a fixed address in your
+router (static DHCP lease) keeps it from changing.
+
 Only one program can use the sound card at a time: stop any other audio software using it first.
+
+**Network**: the control page has no password: anyone on your network can use it. Do not open its port to the
+Internet. Commands sent by another web site open in your browser are refused.
 
 ### System buttons and check (Advanced → System)
 
@@ -102,6 +108,7 @@ Only one program can use the sound card at a time: stop any other audio software
   processed for 5 s, or when the output of the card stays stopped for 5 s; the check shows how many times.
 - **At start-up**, the card is also reopened by itself 10 s and 30 s after it was first opened (some USB cards run but
   stay silent until then). A very short cut at those two moments is normal.
+  During a recording, this waits until the recording is finished.
 - **Settings** are saved by themselves about 2 s after a change and found again at the next start, even if the Pi was
   simply unplugged (no button to press).
 - **Restart the Pi** / **Shut down the Pi** (two taps to confirm): a recording in progress is saved first. After a
@@ -148,7 +155,8 @@ vc-bench --rate 48000 --seconds 10
   left one (and ▼ the other way). The order is saved by the program: the same on every screen. "Default order" puts
   everything back.
 
-All open screens stay **synchronized**. Settings are saved in `~/.config/vinylclean/settings.json` and
+All open screens stay **synchronized**. From the page, only real sound cards (`hw:…`) can be chosen; other ALSA
+devices are for the command line. Settings are saved in `~/.config/vinylclean/settings.json` and
 reloaded at startup.
 
 The page is read from disk every time it is opened: you can edit `/usr/local/share/vinylclean/index.html`
@@ -304,7 +312,8 @@ Or let it work by itself: **Automatic** (one file per side).
   - 16 bits (CD quality): with TPDF dither, so that quiet passages are not distorted. A value already exact in 16 bits
     (16-bit card, raw sound) is kept as is.
 - **Sample rate**: the rates your card accepts. The recording is made at the rate of the card (no conversion): choosing
-  another rate changes the card's (about 1 s of silence, not during a recording).
+  another rate changes the card's, so the speakers play at that rate too (about 1 s of silence, not during a
+  recording).
 - A WAV file is limited to 4 GB (about 1 h 30 at 96 kHz in 32-bit float): the recording then stops by itself. Its
   header is updated every 10 s: after a power cut, the file is still readable up to the last update.
 - You can **listen and adjust the cleaning** while recording: the recording is not affected.
@@ -592,12 +601,13 @@ variables.
 
 ```
 core/       DSP: ar, lsar, declick, decrackle (+ chain), antidist (anti-distortion), riaa.h, presets.h
-tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, drift.h, levels.h, recorder.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h
+tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, autosens.h, drift.h, levels.h, recorder.h,
+            usbkey.h, syscheck.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h
 web/        index.html (control page, English / French)
 desktop/    Windows / Linux version (vc_desktop.cpp, http_server.*, webview_gtk.h, extra.html, build.sh, packaging/)
 .github/    workflows: tests on every push (ci.yml), .exe + AppImage attached to each release (release.yml)
 tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, test_check.cpp, page_test_server.cpp, synth.h
-scripts/    install.sh, kiosk-install.sh, systemd services, default options
+scripts/    install.sh, kiosk-install.sh, vc-usb and vc-power (helpers), systemd services, default options
 cmake/      cross-compilation (PC → Pi), optional
 ```
 

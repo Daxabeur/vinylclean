@@ -294,6 +294,14 @@ static ma_result openDecoder(const std::string& path, const ma_decoder_config& c
 // latency compensated, the file being one side from its start.
 static bool cleanFile(const std::string& in, const std::string& out, const std::string& fmt, const Settings& s,
                       const std::function<bool(double)>& progress, CleanResult& res, std::string& err) {
+    // Writing over the file being read would destroy it.
+    {
+        std::error_code ec;
+        if (std::filesystem::equivalent(vcd::u8(in), vcd::u8(out), ec) && !ec) {
+            err = "the output is the same file as the input: choose another name";
+            return false;
+        }
+    }
     // Native format (for the output bit depth).
     ma_decoder probe;
     ma_decoder_config pc = ma_decoder_config_init(ma_format_unknown, 0, 0);
@@ -847,12 +855,11 @@ int main(int argc, char** argv) {
     std::string recMsg, recName;
 
     // ---- File cleaning (one job at a time) ----
-    const std::string tmpDir = [] {
+    // One folder per control-page port, emptied only once we know that no other
+    // vinylclean is running on it (see below).
+    const std::string tmpDir = [port] {
         std::error_code ec;
-        auto p = std::filesystem::temp_directory_path(ec) / "vinylclean";
-        std::filesystem::remove_all(p, ec);
-        std::filesystem::create_directories(p, ec);
-        return vcd::fromPath(p);
+        return vcd::fromPath(std::filesystem::temp_directory_path(ec) / ("vinylclean-" + std::to_string(port)));
     }();
     struct FileJob {
         std::mutex m;
@@ -1033,6 +1040,11 @@ int main(int argc, char** argv) {
             gWin.close();
             return 0;
         }
+    {
+        std::error_code ec;
+        std::filesystem::remove_all(vcd::u8(tmpDir), ec);   // left by a previous run
+        std::filesystem::create_directories(vcd::u8(tmpDir), ec);
+    }
     if (!web.start(port, lan, cb, err)) {
         std::fprintf(stderr, "Control page unavailable: %s\n", err.c_str());
 #ifdef _WIN32

@@ -103,6 +103,15 @@ struct Shared {
     Shared() { for (int c = 0; c < 2; ++c) { peakIn[c] = 0.f; peakOut[c] = 0.f; } }
 };
 
+// A sound card asked by the control page: only real cards ("hw:1,0", "plughw:…",
+// "default"). Other ALSA names can write files: they stay reserved to the command line.
+static bool pageDevice(const std::string& d) {
+    if (d.empty() || d == "default") return true;
+    const size_t n = d.compare(0, 3, "hw:") == 0 ? 3 : d.compare(0, 7, "plughw:") == 0 ? 7 : 0;
+    return n && d.size() > n && d.size() < 64 &&
+           d.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_=,", n) == std::string::npos;
+}
+
 // ---- Persistent settings ----
 struct Settings {
     float declick = declickIntensityForSens(kDefaultDeclickSens);
@@ -187,7 +196,7 @@ static void settingsFromJson(const JsonFlat& j, Settings& s) {
     if (j.has("mode")) s.mode = int(std::fmin(2, std::fmax(0, j.num("mode"))));
     if (j.has("in")) s.inDev = j.str("in");
     if (j.has("out")) s.outDev = j.str("out");
-    if (j.has("rate")) s.rate = unsigned(j.num("rate"));
+    if (j.has("rate")) s.rate = unsigned(std::fmin(192000, std::fmax(8000, j.num("rate"))));
     if (j.has("periods")) s.periods = int(std::fmin(8, std::fmax(2, j.num("periods"))));
 }
 // ---- Conversion between the card format and ±1 floats ----
@@ -405,7 +414,7 @@ struct Engine {
                 if (r < 0) { xrun = true; break; }
                 got += size_t(r);
             }
-            if (!gRun) break;
+            if (!gRun || stopReq.load(std::memory_order_relaxed)) break;   // stop asked: no restart
             if (xrun) { sh->xruns++; if (!startStreams()) { sh->failed = true; return; } continue; }
 
             float pin[2] = {0.f, 0.f}, pout[2] = {0.f, 0.f};
@@ -508,7 +517,7 @@ struct Engine {
                 snd_pcm_sframes_t d = 0;
                 if (snd_pcm_delay(play, &d) == 0) { dctl.update(double(d), periodSec); driftPpm.store(float(dctl.ppm()), std::memory_order_relaxed); }
             }
-            if (xrun) { sh->xruns++; if (!startStreams()) { sh->failed = true; return; } }
+            if (xrun && !stopReq.load(std::memory_order_relaxed)) { sh->xruns++; if (!startStreams()) { sh->failed = true; return; } }
 
             const float ld = float(100.0 * dt / periodSec);
             loadAvg = 0.98f * loadAvg + 0.02f * ld;
@@ -829,6 +838,8 @@ int main(int argc, char** argv) {
             std::lock_guard<std::mutex> lk(stMutex);
             Settings s = st;
             settingsFromJson(j, s);
+            if (s.inDev != st.inDev && !pageDevice(s.inDev)) s.inDev = st.inDev;
+            if (s.outDev != st.outDev && !pageDevice(s.outDev)) s.outDev = st.outDev;
             // Another phono preamp setting = another signal: the dynamics of the side
             // start again (blocks measured before and after would be mixed).
             if (s.riaa != st.riaa || s.phonoGainDb != st.phonoGainDb || s.inDev != st.inDev) sideNew = floorNew = true;
@@ -1102,8 +1113,10 @@ int main(int argc, char** argv) {
             Settings want;
             { std::lock_guard<std::mutex> lk(stMutex); want = pending; }
             if (engineOpen) { eng.stopThread(); eng.close(); engineOpen = false; }
-            side.reset(want.rate);
-            levels.reset(want.rate);
+            if (want.rate != good.rate || want.inDev != good.inDev) {
+                side.reset(want.rate);   // same card and rate: the side detector keeps what it knows
+                levels.reset(want.rate);
+            }
             if (openEngine(want)) {
                 good = want;
                 std::lock_guard<std::mutex> lk(stMutex);
@@ -1145,9 +1158,16 @@ int main(int argc, char** argv) {
                 lastMove = lastOutOk = now;
                 ++autoRestarts;
                 if (!quiet) std::printf("\nThe sound card is stuck (%s): restarted.\n", stuck ? "no sound" : "output stopped");
-                if (stuck && eng.cap) snd_pcm_drop(eng.cap);   // wakes up the sound thread waiting for the card
+                if (engineOpen) {
+                    // Stop asked first (the sound thread must not restart the card), then
+                    // both directions dropped: it may wait in the input or in the output.
+                    eng.stopReq = true;
+                    if (eng.cap) snd_pcm_drop(eng.cap);
+                    if (eng.play) snd_pcm_drop(eng.play);
+                }
                 std::lock_guard<std::mutex> lk(stMutex);
-                pending = st; reconfig = true;
+                if (!reconfig.load()) pending = st;   // a change asked meanwhile by the page is kept
+                reconfig = true;
             }
         }
         // Reopening after start-up (see bootReopens). Never during a recording.
@@ -1157,13 +1177,13 @@ int main(int argc, char** argv) {
 #ifdef VC_RECORD
             busy = rec.recording();
 #endif
-            if (now - bootOpened > std::chrono::seconds(bootReopens == 0 ? 10 : 30) && !reconfig.load()) {
+            // During a recording: not cut, done as soon as it is finished.
+            if (!busy && now - bootOpened > std::chrono::seconds(bootReopens == 0 ? 10 : 30) && !reconfig.load()) {
                 ++bootReopens;
-                if (!busy) {
-                    if (!quiet) std::printf("\nStart-up: sound card opened again.\n");
-                    std::lock_guard<std::mutex> lk(stMutex);
-                    pending = st; reconfig = true;
-                }
+                if (!quiet) std::printf("\nStart-up: sound card opened again.\n");
+                std::lock_guard<std::mutex> lk(stMutex);
+                if (!reconfig.load()) pending = st;
+                reconfig = true;
             }
         }
         // "Check" (Advanced → System): in a thread at the lowest priority.

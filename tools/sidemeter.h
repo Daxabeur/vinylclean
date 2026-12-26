@@ -37,6 +37,9 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace vc {
 
@@ -102,12 +105,12 @@ public:
     unsigned drops = 0, lifts = 0;  // groove back after the arm was raised (first side too) / arm seen raised
 
     void reset(unsigned rate) {
+        startSide();   // first: the side that ends is measured with its own sample rate
         blockLen_ = std::max(1u, rate / 10); rate_ = std::max(1u, rate);
         // Not "arm raised" yet: music already playing at start (or after a change of
         // card) is not a stylus drop; 6 s of silence first make it one.
         cur_ = Block{}; armBlocks_ = quietBlocks_ = upBlocks_ = 0; armUp = false;
         resetFloor();
-        startSide();
         sideCount = 0;
     }
     // The floor of the raised arm must be learned again (other card, gain, preamp).
@@ -306,7 +309,12 @@ public:
         std::fclose(f);
     }
     template <class Open> bool save(const std::string& path, Open open) const {
-        FILE* f = open(path, "wb");
+#ifdef _WIN32
+        const std::string& tmp = path;
+#else
+        const std::string tmp = path + ".tmp";   // then renamed: a power cut keeps the old list
+#endif
+        FILE* f = open(tmp, "wb");
         if (!f) return false;
         for (const auto& s : items) {
             std::string n = s.name;
@@ -314,7 +322,13 @@ public:
             std::fprintf(f, "%lld|%.1f|%.2f|%.2f|%.2f|%.2f|%s\n", s.end, s.seconds, std::isfinite(s.dr) ? s.dr : -1.0,
                          s.lufs, std::isfinite(s.plr) ? s.plr : -1.0, std::isfinite(s.peak) ? s.peak : -200.0, n.c_str());
         }
+#ifdef _WIN32
         return std::fclose(f) == 0;
+#else
+        bool ok = std::fflush(f) == 0 && ::fsync(fileno(f)) == 0;
+        ok = std::fclose(f) == 0 && ok;
+        return ok && std::rename(tmp.c_str(), path.c_str()) == 0;
+#endif
     }
     // {"type":"sides","items":[{"end":…,"sec":…,"dr":…,"lufs":…,"plr":…,"name":"…"}]}
     template <class Esc> std::string json(Esc esc) const {

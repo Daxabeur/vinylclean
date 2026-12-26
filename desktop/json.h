@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -78,7 +79,7 @@ inline double JsonFlat::num(const char* k, double def) const {
     for (auto& p : kv) if (p.first == k) {
         if (p.second == "true") return 1;
         if (p.second == "false") return 0;
-        char* e = nullptr; const double v = std::strtod(p.second.c_str(), &e); return (e && e != p.second.c_str()) ? v : def;
+        char* e = nullptr; const double v = std::strtod(p.second.c_str(), &e); return (e && e != p.second.c_str() && std::fabs(v) <= 1e9) ? v : def;   // no inf / nan
     }
     return def;
 }

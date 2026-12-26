@@ -94,7 +94,13 @@ Ouvre ensuite **http://\<nom-du-pi\>.local:8080** sur ton téléphone (même ré
 `http://raspberrypi.local:8080`. Si ça ne s'ouvre pas, utilise l'adresse numérique affichée par le script
 (`hostname -I` sur le Pi). Astuce : « Ajouter à l'écran d'accueil » transforme la page en icône d'application.
 
+Si le nom en `.local` ne s'ouvre pas sur ton ordinateur, utilise l'adresse numérique ; donne au Pi une adresse fixe
+dans ta box (bail DHCP statique) pour qu'elle ne change pas.
+
 Un seul programme peut utiliser la carte son à la fois : arrête d'abord tout autre logiciel audio qui l'utilise.
+
+**Réseau** : la page de réglage n'a pas de mot de passe : toute personne sur ton réseau peut l'utiliser. N'ouvre pas
+son port vers Internet. Les commandes envoyées par un autre site web ouvert dans ton navigateur sont refusées.
 
 ### Boutons Système et Vérification (Avancé → Système)
 
@@ -103,6 +109,7 @@ Un seul programme peut utiliser la carte son à la fois : arrête d'abord tout a
   n'a été traité pendant 5 s, ou quand la sortie de la carte reste arrêtée 5 s ; la vérification dit combien de fois.
 - **Au démarrage**, la carte est aussi rouverte toute seule 10 s et 30 s après sa première ouverture (certaines cartes
   USB tournent mais restent muettes avant cela). Une très courte coupure à ces deux moments est normale.
+  Pendant un enregistrement, cela attend qu'il soit fini.
 - **Les réglages** sont enregistrés tout seuls environ 2 s après un changement et retrouvés au démarrage suivant, même
   si le Pi a été simplement débranché (aucun bouton à appuyer).
 - **Redémarrer le Pi** / **Éteindre le Pi** (deux appuis pour confirmer) : un enregistrement en cours est d'abord
@@ -150,7 +157,8 @@ vc-bench --rate 48000 --seconds 10
   colonne de droite la passe à la fin de celle de gauche (et ▼ dans l'autre sens). L'ordre est enregistré par le
   programme : le même sur tous les écrans. « Ordre par défaut » remet tout comme avant.
 
-Tous les écrans ouverts restent **synchronisés**. Les réglages sont sauvegardés dans
+Tous les écrans ouverts restent **synchronisés**. Depuis la page, on ne peut choisir que de vraies cartes son
+(`hw:…`) ; les autres périphériques ALSA sont réservés à la ligne de commande. Les réglages sont sauvegardés dans
 `~/.config/vinylclean/settings.json` et rechargés au démarrage.
 
 La page est lue sur le disque à chaque ouverture : tu peux modifier `/usr/local/share/vinylclean/index.html` et
@@ -317,7 +325,8 @@ Ou laisse-le faire tout seul : **Automatique** (un fichier par face).
   - 16 bits (qualité CD) : avec un dither TPDF, pour que les passages calmes ne soient pas déformés. Une valeur déjà
     exacte en 16 bits (carte 16 bits, son brut) est gardée telle quelle.
 - **Fréquence** : celles que ta carte accepte. L'enregistrement se fait à la fréquence de la carte (sans conversion) :
-  choisir une autre fréquence change celle de la carte (≈ 1 s de silence, pas pendant un enregistrement).
+  choisir une autre fréquence change celle de la carte, donc les enceintes passent à la même (≈ 1 s de silence,
+  pas pendant un enregistrement).
 - Un fichier WAV est limité à 4 Go (environ 1 h 30 à 96 kHz en 32 bits flottant) : l'enregistrement s'arrête alors
   tout seul. Son en-tête est mis à jour toutes les 10 s : après une coupure de courant, le fichier reste lisible
   jusqu'à la dernière mise à jour.
@@ -613,12 +622,13 @@ Le code (commentaires, messages, options) est en anglais ; la page de réglage e
 
 ```
 core/       DSP : ar, lsar, declick, decrackle (+ chaîne), antidist (anti-distorsion), riaa.h, presets.h
-tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, drift.h, levels.h, recorder.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h
+tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, autosens.h, drift.h, levels.h, recorder.h,
+            usbkey.h, syscheck.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h
 web/        index.html (page de réglage, anglais / français)
 desktop/    version Windows / Linux (vc_desktop.cpp, http_server.*, webview_gtk.h, extra.html, build.sh, packaging/)
 .github/    workflows : tests à chaque envoi (ci.yml), .exe + AppImage joints à chaque release (release.yml)
 tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, test_check.cpp, page_test_server.cpp, synth.h
-scripts/    install.sh, kiosk-install.sh, services systemd, options par défaut
+scripts/    install.sh, kiosk-install.sh, vc-usb et vc-power (assistants), services systemd, options par défaut
 cmake/      compilation croisée (PC → Pi), facultatif
 ```
 

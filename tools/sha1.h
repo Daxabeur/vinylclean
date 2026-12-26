@@ -59,4 +59,19 @@ inline std::string base64(const uint8_t* d, size_t n) {
     return s;
 }
 
+// A browser sends "Origin" with a WebSocket or a POST: a request made by a page of
+// ANOTHER web site is refused (it could otherwise command the program: shut down,
+// delete recordings...). Without "Origin" (scripts, tools) the request is accepted.
+inline bool originAllowed(const std::string& origin, const std::string& host) {
+    if (origin.empty()) return true;
+    const size_t p = origin.find("://");
+    if (p == std::string::npos) return false;   // "null": local file, sandboxed frame
+    auto norm = [](std::string s) {
+        for (auto& c : s) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+        if (s.size() > 3 && s.compare(s.size() - 3, 3, ":80") == 0) s.resize(s.size() - 3);
+        return s;
+    };
+    return norm(origin.substr(p + 3)) == norm(host);
+}
+
 } // namespace vc
