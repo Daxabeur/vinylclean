@@ -708,6 +708,7 @@ int main(int argc, char** argv) {
             }
         }
     }
+    st.recAuto = false;   // never restored: after a start, recording is by hand until asked
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto next = [&]() -> std::string { if (i + 1 >= argc) { usage(); std::exit(1); } return argv[++i]; };
@@ -1269,14 +1270,15 @@ int main(int argc, char** argv) {
         { LevelItem it; while (sh.lv.pop(it)) levels.add(it); }
         if (now - lastLoud >= std::chrono::seconds(1)) {
             lastLoud = now; side.compute(); levels.compute();
-            // Sensitivity suited to the record: measured all the time (suggestion), applied in Auto mode.
+            // Sensitivity suited to the record: only in Auto mode (by hand, nothing is measured or suggested).
             std::lock_guard<std::mutex> lk(stMutex);
             int cur = commonSens(st);
             if (st.sensAuto && (cur < 1 || cur > 5)) {   // Auto from 0 or a custom setting: start in the middle
                 st.declick = declickIntensityForSens(3); st.decrackle = decrackleIntensityForSens(3); cur = 3;
                 pushToShared(st); dirty = true; changed = true;
             }
-            autoSens.update(sh.repaired.load(), side.seconds, side.armUp, side.sideCount, cur);
+            if (st.sensAuto) autoSens.update(sh.repaired.load(), side.seconds, side.armUp, side.sideCount, cur);
+            else autoSens = AutoSens{};
             const int g = autoSens.suggestion();
             if (st.sensAuto && g > 0 && g != cur) {
                 st.declick = declickIntensityForSens(g); st.decrackle = decrackleIntensityForSens(g);

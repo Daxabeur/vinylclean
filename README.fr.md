@@ -15,7 +15,7 @@ Platine → (préampli phono) → carte son USB → Pi : vc-live → sortie de l
 **Fonctions**
 
 - **Déclick** (gros clics) et **dé-crackle** (petits craquements serrés), sensibilité **0 à 5** sur un seul curseur
-  (réglages séparés possibles). Après 45 s de musique, un **réglage adapté au disque est suggéré**, ou appliqué tout seul en mode **Auto**.
+  (réglages séparés possibles). En mode **Auto**, le réglage adapté au disque est appliqué tout seul.
 - **Protection de la musique** (aucune / normale / maximale) : frappes de batterie, notes pincées et sons
   périodiques sont épargnés.
 - **Réparation fine** : un clic s'ajoute à la musique, donc seule la part où il domine est remplacée ; à son début, dans
@@ -186,12 +186,8 @@ Le curseur **Clics et craquements** règle le déclick et le dé-crackle ensembl
 | **4** | Fort. |
 | **5** | Très fort : enlève aussi les tout petits tics, au risque d'effleurer une musique très dense (guitares saturées). |
 
-**Réglage suggéré** : après 45 s de musique sur la face en cours, une ligne sous les boutons propose un réglage pour ce
-disque, d'après le nombre de clics trouvés par seconde (en gros : presque aucun → 2, quelques-uns → 3, beaucoup → 4,
-disque très abîmé → 5). Rien ne change tant que tu n'appuies pas sur le bouton à côté (ou que tu ne choisis pas
-toi-même). La mesure repart de zéro à une nouvelle face et quand la sensibilité change ; le temps bras levé ne compte pas.
-
-**Auto** : le bouton **Auto**, à côté du 5, laisse le programme appliquer ce réglage tout seul, même page fermée (il part
+**Auto** : le bouton **Auto**, à côté du 5, laisse le programme choisir tout seul le réglage adapté au disque, d'après le nombre de clics trouvés par seconde (en gros :
+presque aucun → 2, quelques-uns → 3, beaucoup → 4, disque très abîmé → 5), même page fermée (il part
 de 3, ou garde le réglage en cours, puis ajuste après 45 s de musique, et de nouveau si le disque change). Il reste doux
 exprès : le 5 effleure un peu plus une musique très dense, il n'est donc choisi que pour les disques très abîmés (plus
 d'environ 20 clics par seconde au réglage 3). Près d'un seuil, le réglage ne bouge pas. Appuyer sur un chiffre repasse en
@@ -293,7 +289,7 @@ Sur la page de réglage, carte **Enregistrement** :
    encore : « … Face B », et ainsi de suite (la première lettre pas encore utilisée dans le dossier ; la page affiche le
    prochain nom). Un nom tapé avec sa lettre (« … Face A ») est gardé tel quel s'il est libre.
 
-Ou laisse-le faire tout seul : **Automatique** (un fichier par face).
+Ou laisse-le faire tout seul : **Automatique** (un fichier par face). Il n'est jamais actif au démarrage : choisis-le à chaque fois.
 1. Choisis **Automatique** et écris le **début des noms** (par exemple « Artiste - Album - Face »).
 2. Pose le diamant : l'enregistrement démarre tout seul quand le sillon arrive. Lève le bras à la fin de la face :
    après 6 s sans sillon, le fichier est sauvegardé tout seul (« Artiste - Album - Face A »). Retourne le disque, pose

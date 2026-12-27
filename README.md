@@ -15,7 +15,7 @@ Turntable → (phono preamp) → USB sound card → Pi: vc-live → sound card o
 **Features**
 
 - **Declick** (large clicks) and **decrackle** (small, dense crackles), sensitivity **0 to 5** with a single slider
-  (separate settings available). After 45 s of music, a **setting suited to the record is suggested**, or applied by itself in **Auto** mode.
+  (separate settings available). In **Auto** mode, the setting suited to the record is applied by itself.
 - **Music protection** (none / normal / maximum): drum hits, plucked notes and periodic sounds are left alone.
 - **Fine repair**: a click is added to the music, so only the part where it dominates is replaced; at its start, in its
   decaying tail and in the bands where the music is louder, the original is kept.
@@ -184,12 +184,8 @@ The **Clicks and crackles** slider sets the declicker and the decrackler togethe
 | **4** | Strong. |
 | **5** | Very strong: also removes tiny ticks, at the risk of touching very dense music (distorted guitars). |
 
-**Suggested setting**: after 45 s of music on the current side, a line under the buttons suggests a setting for this
-record, from the number of clicks per second found (about: almost none → 2, a few → 3, many → 4, a very worn record
-→ 5). Nothing changes until you press the button next to it (or choose yourself). The measurement starts again on a new
-side and when the sensitivity is changed; time with the arm raised is not counted.
-
-**Auto**: the **Auto** button next to 5 lets the program apply that setting by itself, even with the page closed
+**Auto**: the **Auto** button next to 5 lets the program choose the setting suited to the record by itself, from the number of clicks per second found (about:
+almost none → 2, a few → 3, many → 4, a very worn record → 5), even with the page closed
 (it starts at 3, or keeps the current setting, then adjusts after 45 s of music, and again if the record changes). It
 stays gentle on purpose: 5 also touches very dense music a little more, so it is chosen only for very worn records
 (more than about 20 clicks per second at setting 3). Next to a threshold the setting does not move. Pressing a number
@@ -285,7 +281,7 @@ On the control page, **Recording** card:
    and so on (the first letter not used yet in the folder; the page shows the next name). A name typed with its letter
    ("… Side A") is kept while it is free.
 
-Or let it work by itself: **Automatic** (one file per side).
+Or let it work by itself: **Automatic** (one file per side). It is never on at start-up: choose it each time.
 1. Choose **Automatic** and type the **base of the names** (for example "Artist - Album - Side").
 2. Drop the stylus: the recording starts by itself when the groove comes. Raise the arm at the end of the side: after
    6 s without groove, the file is saved by itself ("Artist - Album - Side A"). Turn the record over, drop the stylus:

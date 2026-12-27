@@ -13,7 +13,7 @@
 //
 // At least 45 s of music are needed. The measurement starts again on a new side,
 // when the sensitivity changes (by hand or by the Auto mode) and on a restart.
-// Used for the suggestion shown under the buttons, and by the Auto mode, which
+// Used by the Auto mode only (not fed when the sensitivity is set by hand), which
 // applies it by itself (the program does it: no need for the page to be open).
 // Original work.
 #pragma once
