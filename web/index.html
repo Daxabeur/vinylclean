@@ -130,8 +130,9 @@
   .sysbtns { display: flex; gap: 8px; flex-wrap: wrap; }
   .sysbtns .btn { flex: 1 1 30%; margin: 0; min-width: 110px; }
   .sysbtns .btn.confirm { background: var(--warn); border-color: var(--warn); color: #1a1408; }
-  #chkBox { margin-top: 10px; }
-  #chkBox > summary { cursor: pointer; font-weight: 600; }
+  #chkBox, #updBox { margin-top: 10px; }
+  #chkBox > summary, #updBox > summary { cursor: pointer; font-weight: 600; }
+  #updBox .sysbtns { margin-top: 8px; }
   .chk { list-style: none; margin: 10px 0 0; padding: 0; }
   .chk li { display: flex; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.35; }
   .chk li .ic { flex: 0 0 1.3em; text-align: center; }
@@ -469,6 +470,15 @@
         <button class="btn" id="chkRun" data-i18n="chk.run"></button>
         <ul class="chk" id="chkList"></ul>
       </details>
+      <details id="updBox" class="pi" hidden>
+        <summary data-i18n="upd.title"></summary>
+        <p class="note" id="updVer"></p>
+        <div class="sysbtns">
+          <button class="btn" id="updCheck" data-i18n="upd.check"></button>
+          <button class="btn" id="updGo" hidden></button>
+        </div>
+        <p class="note" id="updMsg" aria-live="polite"></p>
+      </details>
     </details>
   </section>
 
@@ -642,6 +652,16 @@ const I18N = {
     "sys.power.reboot": "The Pi is restarting… the page will come back by itself in about a minute.",
     "sys.power.poweroff": "The Pi is shutting down. Wait until its green light stops blinking (about 20 s) before unplugging the power.",
     "sys.power.fail": "Not possible: run ./scripts/install.sh --service again on the Pi (it allows these buttons).",
+    "upd.title": "Update", "upd.check": "Check for updates", "upd.go": "⬇ Install {0}", "upd.confirm": "Confirm: install {0}?",
+    "upd.ver": "Installed version: {0}. The Pi needs an Internet connection to update.",
+    "upd.looking": "Looking on GitHub…", "upd.offline": "GitHub could not be reached: is the Pi connected to the Internet?",
+    "upd.available": "Version {0} is available. It takes several minutes (longer on a Pi 3); the sound may have small dropouts.",
+    "upd.uptodate": "You are up to date (latest published version: {0}).",
+    "upd.prepare": "Updating: downloading…", "upd.build": "Updating: building, {0} %.", "upd.install": "Updating: installing…",
+    "upd.keep": "Do not unplug the Pi.", "upd.done": "Update installed: restarting, the page will come back by itself.",
+    "upd.done.rec": "Update installed: the program will restart after the recording.",
+    "upd.rec": "Stop the recording first.", "upd.failed": "The update failed. You can try again. Details, on the Pi: cat /run/vinylclean-update/log",
+    "upd.nohelper": "Not possible: run ./scripts/install.sh --service once on the Pi (it allows this button).",
     "chk.title": "Check", "chk.run": "Run the check", "chk.running": "Checking… (about 10 to 30 s, the sound is not disturbed)",
     "chk.note": "Power supply, temperature, sound card, speed of the Pi with your settings, self-test of the cleaning, free space. (Replaces the long tests of the installation.)",
     "chk.model": "{0} — {1} cores, {2} MB of memory.",
@@ -804,6 +824,16 @@ const I18N = {
     "sys.power.reboot": "Le Pi redémarre… la page reviendra toute seule dans une minute environ.",
     "sys.power.poweroff": "Le Pi s'éteint. Attends que sa petite lumière verte arrête de clignoter (environ 20 s) avant de débrancher l'alimentation.",
     "sys.power.fail": "Impossible : relance ./scripts/install.sh --service sur le Pi (il autorise ces boutons).",
+    "upd.title": "Mise à jour", "upd.check": "Chercher une mise à jour", "upd.go": "⬇ Installer la {0}", "upd.confirm": "Confirmer : installer la {0} ?",
+    "upd.ver": "Version installée : {0}. Le Pi doit être connecté à Internet pour se mettre à jour.",
+    "upd.looking": "Recherche sur GitHub…", "upd.offline": "GitHub est injoignable : le Pi est-il connecté à Internet ?",
+    "upd.available": "La version {0} est disponible. Cela prend plusieurs minutes (plus long sur un Pi 3) ; le son peut avoir de petites coupures.",
+    "upd.uptodate": "Tu es à jour (dernière version publiée : {0}).",
+    "upd.prepare": "Mise à jour : téléchargement…", "upd.build": "Mise à jour : compilation, {0} %.", "upd.install": "Mise à jour : installation…",
+    "upd.keep": "Ne débranche pas le Pi.", "upd.done": "Mise à jour installée : redémarrage, la page va revenir toute seule.",
+    "upd.done.rec": "Mise à jour installée : le programme redémarrera après l'enregistrement.",
+    "upd.rec": "Arrête d'abord l'enregistrement.", "upd.failed": "La mise à jour a échoué. Tu peux réessayer. Détails, sur le Pi : cat /run/vinylclean-update/log",
+    "upd.nohelper": "Impossible : lance une fois ./scripts/install.sh --service sur le Pi (il autorise ce bouton).",
     "chk.title": "Vérification", "chk.run": "Lancer la vérification", "chk.running": "Vérification… (10 à 30 s environ, le son n'est pas dérangé)",
     "chk.note": "Alimentation, température, carte son, vitesse du Pi avec tes réglages, auto-test du nettoyage, place libre. (Remplace les longs tests de l'installation.)",
     "chk.model": "{0} — {1} cœurs, {2} Mo de mémoire.",
@@ -940,6 +970,7 @@ $("lang").addEventListener("click", e => {
   applyLang();
 });
 
+let firstVer = null, UPD = {}, updWait = false, updArmed = 0;
 let ws = null, S = {}, St = {}, cards = [], dragging = null, sendTimer = null, pend = {}, recs = {items: [], free: 0};
 
 function connect() {
@@ -949,11 +980,16 @@ function connect() {
   ws.onmessage = ev => {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
     if (m.type === "settings") { S = m; render(); }
-    else if (m.type === "status") { St = m; status(); }
+    else if (m.type === "status") {
+      St = m;
+      if (firstVer && St.version && St.version !== firstVer) { location.reload(); return; }   // updated: new page
+      firstVer = St.version; status();
+    }
     else if (m.type === "cards") { cards = m.cards; fillCards(); }
     else if (m.type === "recs") { recs = m; if (m.usb) U = m.usb; renderRecs(); renderUsb(); }
     else if (m.type === "usb") { U = m.usb; renderUsb(); }
     else if (m.type === "check") { CHK = m.items; renderCheck(); }
+    else if (m.type === "update") { UPD = Object.assign({}, m.refused ? UPD : {}, m); updWait = false; renderUpd(); }
     else if (m.type === "power") { $("sysNote").textContent = t(m.ok ? "sys.power." + m.what : "sys.power.fail"); $("sysNote").className = "note warn"; }
     else if (m.type === "sides") { sides = m.items || []; renderSides(); }
   };
@@ -1352,6 +1388,7 @@ let CHK = null, audioRestartAt = 0;
 function renderSys() {
   const pi = !!St.sys;   // vc-live on the Pi (the desktop version: restart the sound only)
   for (const el of document.querySelectorAll(".pi")) el.hidden = !pi;
+  renderUpd();
   $("chkRun").disabled = !!St.checkOn;
   if (St.checkOn) $("chkRun").textContent = t("chk.running");
   else $("chkRun").textContent = t("chk.run");
@@ -1359,6 +1396,37 @@ function renderSys() {
     audioRestartAt = 0; $("sysNote").textContent = t("sys.audio.done"); $("sysNote").className = "note";
   }
 }
+// "Update": latest published version on GitHub, installed by the Pi itself.
+function renderUpd() {
+  const running = St.upd === "running", done = St.upd === "done", go = $("updGo"), msg = $("updMsg");
+  $("updVer").textContent = t("upd.ver", St.version || "?");
+  if (running) UPD.refused = "";
+  $("updCheck").disabled = running || done || updWait;
+  $("sysReboot").disabled = $("sysOff").disabled = running;
+  go.hidden = running || done || !UPD.newer;
+  if (!go.hidden) { go.textContent = t(updArmed ? "upd.confirm" : "upd.go", UPD.latest); go.classList.toggle("confirm", !!updArmed); }
+  let text = "", warn = false;
+  if (running) {
+    warn = true;
+    text = St.updStep === 2 ? t("upd.build", Math.max(0, St.updPct)) : St.updStep > 2 ? t("upd.install") : t("upd.prepare");
+    text += " " + t("upd.keep");
+  } else if (done) { text = t(St.recOn ? "upd.done.rec" : "upd.done"); }
+  else if (UPD.refused === "rec") { text = t("upd.rec"); warn = true; }
+  else if (UPD.refused === "fail") { text = t("upd.nohelper"); warn = true; }
+  else if (St.upd === "failed") { text = t("upd.failed"); warn = true; }
+  else if (updWait) text = t("upd.looking");
+  else if (UPD.latest === "") { text = t("upd.offline"); warn = true; }
+  else if (UPD.newer) text = t("upd.available", UPD.latest);
+  else if (UPD.latest) text = t("upd.uptodate", UPD.latest);
+  msg.textContent = text; msg.className = warn ? "note warn" : "note";
+  if (running || done) $("updBox").open = true;
+}
+$("updCheck").addEventListener("click", () => { UPD = {}; updWait = true; send({cmd: "update_check"}); renderUpd(); });
+$("updGo").addEventListener("click", () => {
+  if (updArmed && Date.now() - updArmed < 4000) { updArmed = 0; UPD.refused = ""; send({cmd: "update_start"}); renderUpd(); return; }
+  updArmed = Date.now(); renderUpd();
+  setTimeout(() => { if (updArmed && Date.now() - updArmed >= 4000) { updArmed = 0; renderUpd(); } }, 4100);
+});
 function renderCheck() {
   const ul = $("chkList");
   ul.innerHTML = "";

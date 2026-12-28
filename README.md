@@ -89,6 +89,9 @@ git pull
 ./scripts/install.sh --service
 ```
 
+From 1.15.0 the page can do it by itself: **Advanced → System → Update**. Install 1.15.0 once with the commands
+above; the following versions then need no command.
+
 Then open **http://\<pi-name\>.local:8080** on your phone (same Wi-Fi network), for example
 `http://raspberrypi.local:8080`. If it does not open, use the numeric address printed by the script
 (`hostname -I` on the Pi). Tip: "Add to home screen" turns the page into an app icon.
@@ -113,6 +116,10 @@ Internet. Commands sent by another web site open in your browser are refused.
   simply unplugged (no button to press).
 - **Restart the Pi** / **Shut down the Pi** (two taps to confirm): a recording in progress is saved first. After a
   shutdown, wait until the green light of the Pi stops blinking before unplugging it.
+- **Update**: "Check for updates" looks for the latest **published** version on GitHub; "Install" (two taps)
+  downloads it, builds it on the Pi and installs it — several minutes, longer on a Pi 3; small sound dropouts are
+  possible and the Pi must not be unplugged. The program then restarts by itself (after the recording, if one was
+  started meanwhile). Internet is needed. If it fails: `cat /run/vinylclean-update/log`.
 - **Check**: in 10 to 30 s, without disturbing the sound — the Pi (model, memory), the **power supply** (under-voltage
   and throttling since start-up: the first cause of skipping sound on a Pi 4), the temperature, the sound card
   (format, dropouts, automatic restarts), the live load, a **speed test with your settings** (and whether 96 kHz would
@@ -120,6 +127,8 @@ Internet. Commands sent by another web site open in your browser are refused.
   the program is damaged), the free space, the USB key and the helpers.
 - How: the Restart / Shut down buttons go through a small helper (`/usr/local/lib/vinylclean/vc-power`) that the user
   of the service may run through sudo, and nothing else (installed by `install.sh`, like the one of the USB key).
+  The update has its own (`vc-update`): it only installs a published version of this repository, downloaded into a
+  folder that only the system can write.
 
 Measure the CPU load in detail on your Pi (stop the service first: `sudo systemctl stop vinylclean-live`):
 
@@ -603,7 +612,7 @@ web/        index.html (control page, English / French)
 desktop/    Windows / Linux version (vc_desktop.cpp, http_server.*, webview_gtk.h, extra.html, build.sh, packaging/)
 .github/    workflows: tests on every push (ci.yml), .exe + AppImage attached to each release (release.yml)
 tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, test_check.cpp, page_test_server.cpp, synth.h
-scripts/    install.sh, kiosk-install.sh, vc-usb and vc-power (helpers), systemd services, default options
+scripts/    install.sh, kiosk-install.sh, vc-usb, vc-power and vc-update (helpers), systemd services, default options
 cmake/      cross-compilation (PC → Pi), optional
 ```
 

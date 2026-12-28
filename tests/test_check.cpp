@@ -2,6 +2,7 @@
 // and its self-test of the cleaning gives the reference value on this machine.
 #include "sha1.h"
 #include "syscheck.h"
+#include "updater.h"
 #include <cstdio>
 using namespace vc;
 
@@ -25,6 +26,10 @@ int main() {
           originAllowed("http://MyPi.local", "mypi.local:80"), "control page: its own origin accepted");
     check(!originAllowed("http://evil.example", "192.168.1.5:8080") && !originAllowed("null", "192.168.1.5:8080") &&
           !originAllowed("http://192.168.1.5:8080.evil.example", "192.168.1.5:8080"), "control page: other web sites refused");
+    // "Update" button: highest published version, never confused with other names.
+    check(latestTag("a\trefs/tags/v1.9.0\nb\trefs/tags/v1.14.1\nc\trefs/tags/v1.2.30\nd\trefs/tags/v2.0.0-rc1\ne\trefs/tags/test\n") == "1.14.1" &&
+          latestTag("").empty() && versionNumber("1.15.0") > versionNumber("v1.14.9") && versionNumber("1.15") < 0,
+          "update: latest published version");
     std::printf(fails ? "\n%d FAILURE(S)\n" : "\nAll check tests passed.\n", fails);
     return fails ? 1 : 0;
 }

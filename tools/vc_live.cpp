@@ -57,6 +57,7 @@ static const unsigned kRates[] = {44100, 48000, 88200, 96000, 176400, 192000};
 #include "sidemeter.h"
 #include "autosens.h"
 #include "syscheck.h"
+#include "updater.h"
 #include "drift.h"
 #include "riaa.h"
 #ifdef VC_RECORD
@@ -776,6 +777,7 @@ int main(int argc, char** argv) {
     Settings pending;
     std::atomic<bool> checkReq{false};   // "Check" button
     std::string powerReq;                // "reboot" / "poweroff" (under stMutex)
+    std::atomic<bool> updCheckReq{false}, updStartReq{false};   // "Update" buttons
     std::atomic<bool> reconfig{false}, dirty{false}, wantCards{false}, changed{false}, sideNew{false}, floorNew{false}, wantSides{true}, sidesClear{false};
     // History of the sides, next to the settings file.
     const std::string sidesPath = settingsPath.substr(0, settingsPath.rfind('/') + 1) + "sides.txt";
@@ -861,6 +863,10 @@ int main(int argc, char** argv) {
             pending = st; reconfig = true;
         } else if (cmd == "check") {
             checkReq = true;
+        } else if (cmd == "update_check") {
+            updCheckReq = true;
+        } else if (cmd == "update_start") {
+            updStartReq = true;
         } else if (cmd == "power") {           // "Restart the Pi" / "Shut down the Pi"
             const std::string what = j.str("what");
             if (what == "reboot" || what == "poweroff") { std::lock_guard<std::mutex> lk(stMutex); powerReq = what; }
@@ -933,6 +939,13 @@ int main(int argc, char** argv) {
     std::thread checkTh;
     std::atomic<bool> checkRunning{false}, checkDone{false};
     std::string checkResult;
+    // "Update" (scripts/vc-update). The folder of its status and log.
+    const std::string updDir = "/run/vinylclean-update";
+    std::string updSeen = updateProgress(updDir).status;         // an end already there at start is not ours
+    UpdateProgress upd;
+    std::string latest, updResult;       // latest published version (updResult: under stMutex)
+    std::thread updTh;
+    std::atomic<bool> updChecking{false}, updChecked{false};
     // Card chosen automatically: first start, or the card saved is not there any more.
     auto chooseCard = [&]() -> bool {
         if (devForced) return false;
@@ -1221,11 +1234,68 @@ int main(int argc, char** argv) {
             std::string r; { std::lock_guard<std::mutex> lk(stMutex); r = checkResult; }
             if (httpPort > 0) web.broadcast("{\"type\":\"check\",\"items\":" + r + "}");
         }
+        // "Update": look for the latest published version (tag) on GitHub, in a thread.
+        if (updCheckReq.exchange(false) && !updChecking) {
+            updChecking = true;
+            if (updTh.joinable()) updTh.join();
+            updTh = std::thread([&] {
+                std::string out;
+                if (FILE* p = ::popen("timeout 30 git ls-remote --tags --refs https://github.com/Daxabeur/vinylclean 2>/dev/null", "r")) {
+                    char b[256];
+                    while (std::fgets(b, sizeof b, p) && out.size() < 200000) out += b;
+                    ::pclose(p);
+                }
+                std::lock_guard<std::mutex> lk(stMutex);
+                updResult = latestTag(out); updChecked = true;
+            });
+        }
+        if (updChecked.exchange(false)) {
+            updChecking = false;
+            { std::lock_guard<std::mutex> lk(stMutex); latest = updResult; }
+            if (httpPort > 0) web.broadcast("{\"type\":\"update\",\"latest\":\"" + latest + "\",\"newer\":" +
+                                            (versionNumber(latest) > versionNumber(VC_VERSION) ? "true" : "false") + "}");
+        }
+        // Start: only towards a newer version, and never during a recording.
+        if (updStartReq.exchange(false) && upd.status != "running") {
+            const char* refused = nullptr;
+#ifdef VC_RECORD
+            if (rec.recording()) refused = "rec";
+#endif
+            if (!refused && versionNumber(latest) <= versionNumber(VC_VERSION)) refused = "none";
+            if (!refused) {
+                std::string out;
+                int rc = -1;
+                if (FILE* p = ::popen("sudo -n /usr/local/lib/vinylclean/vc-update start 2>&1", "r")) {
+                    char b[256];
+                    while (std::fgets(b, sizeof b, p)) out += b;
+                    rc = ::pclose(p);
+                }
+                if (rc != 0) refused = "fail";
+                else { updSeen.clear(); upd = updateProgress(updDir); }
+                if (!quiet) std::printf("\nUpdate: %s\n", rc == 0 ? "started" : out.c_str());
+            }
+            if (refused && httpPort > 0) web.broadcast(std::string("{\"type\":\"update\",\"refused\":\"") + refused + "\"}");
+        }
+        {   // Progress, once a second. Once installed: restart (by systemd), after any recording.
+            static auto lastUpd = now - std::chrono::seconds(2);
+            if (now - lastUpd >= std::chrono::seconds(1)) {
+                lastUpd = now;
+                upd = updateProgress(updDir);
+                bool busy = false;
+#ifdef VC_RECORD
+                busy = rec.recording();
+#endif
+                if (!busy && upd.status != updSeen && upd.status.compare(0, 5, "done ") == 0 && std::getenv("INVOCATION_ID")) {
+                    if (!quiet) std::printf("\nUpdate installed: restarting.\n");
+                    gRun = false;
+                }
+            }
+        }
         // "Restart the Pi" / "Shut down the Pi": the recording is saved, the settings
         // written, then the helper (sudo) asks the system.
         {
             std::string what; { std::lock_guard<std::mutex> lk(stMutex); what.swap(powerReq); }
-            if (!what.empty()) {
+            if (!what.empty() && upd.status != "running") {   // never cut an update
 #ifdef VC_RECORD
                 if (rec.recording()) recStop("stop_quit");
 #endif
@@ -1379,6 +1449,13 @@ int main(int argc, char** argv) {
                           sh.rtOk ? "true" : "false", jsonEscape(err).c_str(), web.clients(), checkRunning ? "true" : "false", autoRestarts);
             std::string full = b;
             full.insert(full.size() - 1, recJs);
+            {   // version and update
+                const bool done = upd.status != updSeen && upd.status.compare(0, 5, "done ") == 0;
+                const bool failed = upd.status != updSeen && upd.status == "failed";
+                full.insert(full.size() - 1, std::string(",\"version\":\"" VC_VERSION "\",\"upd\":\"") +
+                                             (upd.status == "running" ? "running" : done ? "done" : failed ? "failed" : "") +
+                                             "\",\"updStep\":" + std::to_string(upd.step) + ",\"updPct\":" + std::to_string(upd.percent));
+            }
             {
                 char ab[200];
                 std::snprintf(ab, sizeof ab, ",\"adR\":%.1f,\"adErr\":%.2f,\"adV\":%.1f,\"adSide\":%.0f,\"adReady\":%s",
@@ -1437,6 +1514,7 @@ int main(int argc, char** argv) {
     if (rec.recording()) { rec.stop(); if (!quiet) std::printf("\nRecording finished and closed cleanly.\n"); }
 #endif
     if (checkTh.joinable()) checkTh.join();
+    if (updTh.joinable()) updTh.join();
     if (engineOpen) { eng.stopThread(); eng.close(); }
     web.stop();
     if (tty) { tcsetattr(0, TCSANOW, &oldt); std::printf("\n"); }

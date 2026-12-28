@@ -90,6 +90,9 @@ git pull
 ./scripts/install.sh --service
 ```
 
+À partir de la 1.15.0, la page peut le faire toute seule : **Avancé → Système → Mise à jour**. Installe la 1.15.0
+une fois avec les commandes ci-dessus ; les versions suivantes ne demandent plus aucune commande.
+
 Ouvre ensuite **http://\<nom-du-pi\>.local:8080** sur ton téléphone (même réseau Wi-Fi), par exemple
 `http://raspberrypi.local:8080`. Si ça ne s'ouvre pas, utilise l'adresse numérique affichée par le script
 (`hostname -I` sur le Pi). Astuce : « Ajouter à l'écran d'accueil » transforme la page en icône d'application.
@@ -114,6 +117,11 @@ son port vers Internet. Les commandes envoyées par un autre site web ouvert dan
   si le Pi a été simplement débranché (aucun bouton à appuyer).
 - **Redémarrer le Pi** / **Éteindre le Pi** (deux appuis pour confirmer) : un enregistrement en cours est d'abord
   sauvegardé. Après l'arrêt, attends que la lumière verte du Pi arrête de clignoter avant de le débrancher.
+- **Mise à jour** : « Chercher une mise à jour » regarde la dernière version **publiée** sur GitHub ; « Installer »
+  (deux appuis) la télécharge, la compile sur le Pi et l'installe — plusieurs minutes, plus long sur un Pi 3 ; de
+  petites coupures du son sont possibles et il ne faut pas débrancher le Pi. Le programme redémarre ensuite tout seul
+  (après l'enregistrement, si tu en as lancé un entre-temps). Internet est nécessaire. En cas d'échec :
+  `cat /run/vinylclean-update/log`.
 - **Vérification** : en 10 à 30 s, sans déranger le son — le Pi (modèle, mémoire), l'**alimentation** (sous-tension et
   bridage depuis le démarrage : la première cause de son qui saute sur un Pi 4), la température, la carte son (format,
   coupures, relances automatiques), la charge en direct, un **test de vitesse avec tes réglages** (et si le 96 kHz
@@ -121,6 +129,8 @@ son port vers Internet. Les commandes envoyées par un autre site web ouvert dan
   machines, sinon le programme est abîmé), la place libre, la clé USB et les assistants.
 - Comment : les boutons Redémarrer / Éteindre passent par un petit assistant (`/usr/local/lib/vinylclean/vc-power`) que
   l'utilisateur du service peut lancer par sudo, et rien d'autre (installé par `install.sh`, comme celui de la clé USB).
+  La mise à jour a le sien (`vc-update`) : il n'installe qu'une version publiée de ce dépôt, téléchargée dans un
+  dossier où seul le système peut écrire.
 
 Mesurer la charge processeur en détail sur ton Pi (arrête d'abord le service : `sudo systemctl stop vinylclean-live`) :
 
@@ -624,7 +634,7 @@ web/        index.html (page de réglage, anglais / français)
 desktop/    version Windows / Linux (vc_desktop.cpp, http_server.*, webview_gtk.h, extra.html, build.sh, packaging/)
 .github/    workflows : tests à chaque envoi (ci.yml), .exe + AppImage joints à chaque release (release.yml)
 tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, test_check.cpp, page_test_server.cpp, synth.h
-scripts/    install.sh, kiosk-install.sh, vc-usb et vc-power (assistants), services systemd, options par défaut
+scripts/    install.sh, kiosk-install.sh, vc-usb, vc-power et vc-update (assistants), services systemd, options par défaut
 cmake/      compilation croisée (PC → Pi), facultatif
 ```
 

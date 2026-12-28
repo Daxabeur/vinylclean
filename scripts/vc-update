@@ -1,0 +1,62 @@
+#!/bin/bash
+# vinylclean — "Update" button of the control page.
+# Run as root: installed by ./scripts/install.sh into /usr/local/lib/vinylclean/vc-update,
+# with a sudoers rule for "vc-update start" only.
+#
+#   start   (through sudo) launches "run" in its own systemd unit, so that it survives
+#           the restart of vc-live
+#   run     downloads the latest published version (tag vX.Y.Z) from the official
+#           repository into a folder only root can write, builds it and installs it.
+#           vc-live restarts itself afterwards (never during a recording).
+set -u
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+REPO=https://github.com/Daxabeur/vinylclean
+SRC=/var/lib/vinylclean/src
+STATE=/run/vinylclean-update      # status and log, readable by everyone
+say() { printf '%s\n' "$*" > "$STATE/status.tmp" && chmod 644 "$STATE/status.tmp" && mv "$STATE/status.tmp" "$STATE/status"; }
+
+case "${1:-}" in
+start)
+    user="${SUDO_USER:?run through sudo}"
+    systemctl --quiet is-active vinylclean-update && exit 0     # already running
+    mkdir -p "$STATE" && chmod 755 "$STATE"
+    say running
+    # "stopped" runs however the unit ends (even killed): never left on "running".
+    systemd-run --unit=vinylclean-update --collect --quiet \
+        -p Nice=15 -p CPUWeight=20 -p IOWeight=20 \
+        -p ExecStopPost="/usr/local/lib/vinylclean/vc-update stopped" \
+        /usr/local/lib/vinylclean/vc-update run "$user" || { say failed; exit 1; }
+    ;;
+stopped)
+    [ "$(cat "$STATE/status" 2>/dev/null)" != running ] || say failed
+    ;;
+run)
+    user="${2:?user}"
+    mkdir -p "$STATE" && chmod 755 "$STATE"
+    umask 022
+    say running
+    trap '[ $? = 0 ] || say failed' EXIT
+    set -e -o pipefail
+    exec > "$STATE/log" 2>&1
+    tag="$(git ls-remote --tags --refs "$REPO" | sed -n 's|.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)$|\1|p' | sort -V | tail -1)"
+    [ -n "$tag" ]
+    echo "Downloading vinylclean $tag"
+    rm -rf "$SRC"
+    mkdir -p "$(dirname "$SRC")"
+    git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$tag" "$REPO" "$SRC"
+    cd "$SRC"
+    # Pi with 1 GB of memory or less: one file compiled at a time (the sound keeps running).
+    jobs=2
+    [ "$(awk '/^MemTotal/{print $2}' /proc/meminfo)" -lt 1500000 ] && jobs=1
+    SUDO_USER="$user" VC_JOBS="$jobs" DEBIAN_FRONTEND=noninteractive ./scripts/install.sh --service --no-restart
+    sync
+    cd /
+    rm -rf "$SRC"
+    say "done ${tag#v}"
+    ;;
+*)
+    echo "usage: vc-update start"
+    exit 2
+    ;;
+esac
