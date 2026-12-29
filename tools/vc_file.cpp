@@ -3,6 +3,7 @@
 #include "presets.h"
 #include "riaa.h"
 #include "offline.h"
+#include "maxclean.h"
 #include "wav.h"
 #include <chrono>
 #include <cmath>
@@ -34,6 +35,7 @@ static void usage() {
         "  --disc 33|45|maxi  --side-min MIN  --radius MM (fixed position)  --dist-int X (0..1.5)\n"
         "  --mode M         repair (default) | removed | bypass\n"
         "  --float          writes the output as 32-bit float\n"
+        "  --quality max    not real time, much slower: better cleaning (whole file, all cores)\n"
         "  --threads 2      second channel on another core (same result, faster)\n"
         "The output is aligned with the input (latency compensated): both files\n"
         "can be compared in an audio editor.\n");
@@ -43,8 +45,9 @@ int main(int argc, char** argv) {
     if (argc < 3) { usage(); return 1; }
     std::string inPath = argv[1], outPath = argv[2];
     ChainParams p = defaultChainParams();
-    bool asFloat = false, riaa = false, rumble = true;
+    bool asFloat = false, riaa = false, rumble = true, maxq = false;
     int threads = 1;
+    bool threadsSet = false;
     float warp = 0.f, warpC = 0.f;
     double phonoGainDb = 0.0;
     for (int i = 3; i < argc; ++i) {
@@ -62,7 +65,8 @@ int main(int argc, char** argv) {
         else if (a == "--protect") { const int v = std::atoi(next().c_str()); p.declick.protect = p.decrackle.protect = v; }
         else if (a == "--mode") p.mode = modeFromName(next().c_str());
         else if (a == "--float") asFloat = true;
-        else if (a == "--threads") threads = std::atoi(argv[++i]);
+        else if (a == "--quality") maxq = (next() == "max");
+        else if (a == "--threads") { threads = std::atoi(argv[++i]); threadsSet = true; }
         else if (a == "--warp") warp = float(std::atof(argv[++i]));
         else if (a == "--warp-crackle") warpC = float(std::atof(argv[++i]));
         else if (a == "--riaa") riaa = true;
@@ -120,7 +124,16 @@ int main(int argc, char** argv) {
     for (float v : w.samples) clipped += (std::fabs(v) >= 0.999f);
 
     const auto t0 = std::chrono::steady_clock::now();
-    auto y = processOffline(ch, w.samples, w.channels, 512);
+    std::vector<float> y;
+    MaxStats ms;
+    if (maxq) {
+        y = w.samples;
+        int shown = -1;
+        maxClean(y, w.channels, w.sampleRate, p, [&](double f) {
+            const int pc = int(100.0 * f);
+            if (pc / 10 != shown / 10 || shown < 0) { std::fprintf(stderr, "Maximum quality: %d %%\n", pc); shown = pc; }
+        }, nullptr, &ms, threadsSet ? threads : 0);
+    } else y = processOffline(ch, w.samples, w.channels, 512);
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 
     WavData o = w;
@@ -130,6 +143,13 @@ int main(int argc, char** argv) {
 
     const auto a = ch.declickStats(), b = ch.decrackleStats();
     std::printf("Output: %s\n", outPath.c_str());
+    if (maxq) {
+        std::printf("Maximum quality: %llu damaged stretches repaired (%.1f/s), %.3f %% of the samples changed\n", ms.events,
+                    ms.events / std::fmax(dur, 1e-9), 100.0 * double(ms.samples) / std::fmax(double(w.samples.size()), 1.0));
+        if (dur >= 1.0) std::printf("Computing time: %.2f s (%.1f x the duration of the file)\n", secs, secs / dur);
+        if (clipped > 0) std::printf("WARNING: %zu samples clipped at 0 dBFS in the input. Clipping cannot be repaired.\n", clipped);
+        return 0;
+    }
     std::printf("Clicks repaired: %llu (%.1f/s); crackles repaired: %llu (%.1f/s)\n",
                 (unsigned long long)a.repaired, a.repaired / std::fmax(dur, 1e-9),
                 (unsigned long long)b.repaired, b.repaired / std::fmax(dur, 1e-9));

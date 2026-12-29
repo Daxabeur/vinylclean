@@ -23,6 +23,14 @@
         <button data-v="wav">WAV</button><button data-v="flac">FLAC</button>
       </div>
     </div>
+    <div class="row">
+      <label data-i18n="file.quality"></label>
+      <div class="seg" id="fileQ" style="margin-top:6px">
+        <button data-v="normal"><span data-i18n="file.q.normal"></span></button><button data-v="max"><span data-i18n="file.q.max"></span></button>
+      </div>
+    </div>
+    <p class="note" id="fileQNote" data-i18n="file.q.note" hidden></p>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="fileRem"> <span data-i18n="file.rem"></span></label>
     <div class="recrow" style="margin-top:12px">
       <button class="btn rec" id="fileGo"><span data-i18n="file.go"></span></button>
       <button class="btn stop" id="fileCancel" hidden><span data-i18n="file.cancel"></span></button>
@@ -33,11 +41,15 @@
       <div class="seg" id="fileAB" style="margin-top:10px">
         <button data-v="o"><span data-i18n="listen.orig"></span><small data-i18n="file.before"></small></button>
         <button data-v="c"><span data-i18n="listen.clean"></span><small data-i18n="file.after"></small></button>
+        <button data-v="r" id="fileABr" hidden><span data-i18n="file.remShort"></span></button>
       </div>
       <audio id="filePlayer" controls preload="metadata"></audio>
       <div class="recrow" style="margin-top:10px">
         <a class="btn" id="fileDl" href="/file/download" download><span data-i18n="file.download"></span></a>
         <button class="btn" id="fileNew"><span data-i18n="file.new"></span></button>
+      </div>
+      <div class="recrow" style="margin-top:8px" id="fileDlRemRow" hidden>
+        <a class="btn" id="fileDlRem" href="/file/removed-download" download><span data-i18n="file.dlRem"></span></a>
       </div>
     </div>
     <p class="note" data-i18n="file.note"></p>
@@ -48,6 +60,10 @@
 (function () {
   // ---- Texts of the desktop version (English / French) ----
   Object.assign(I18N.en, {
+    "file.quality": "Cleaning quality", "file.q.normal": "Normal", "file.q.max": "Maximum quality",
+    "file.q.note": "Maximum quality: much better cleaning, but slower (several passes over the whole file, all the processor). Keep this page open.",
+    "file.rem": "Also create a file with what was removed", "file.remShort": "Removed", "file.dlRem": "⬇ What was removed",
+    "file.workingMax": "Maximum quality… {0} %", "file.left": " — about {0} left", "file.doneMax": "Done: {0} — {1} damaged spots repaired.",
     "file.title": "Clean files", "file.pick": "WAV or FLAC file(s)", "file.pickDir": "…or a whole folder", "file.fmt": "Cleaned file format",
     "file.batchWork": "File {0} of {1}: {2} — cleaning… {3} %", "file.batchSend": "File {0} of {1}: {2} — loading… {3} %",
     "file.batchDone": "Done: {0} file(s) cleaned, in the folder {1}", "file.batchErr": " ({0} error(s))",
@@ -67,6 +83,10 @@
     "d.in": "input not found: {0}", "d.out": "output not found: {0}", "d.rate": "invalid sample rate"
   });
   Object.assign(I18N.fr, {
+    "file.quality": "Qualité du nettoyage", "file.q.normal": "Normal", "file.q.max": "Qualité maximale",
+    "file.q.note": "Qualité maximale : nettoyage bien meilleur, mais plus lent (plusieurs passes sur tout le fichier, avec tout le processeur). Garde cette page ouverte.",
+    "file.rem": "Créer aussi un fichier avec ce qui a été retiré", "file.remShort": "Retiré", "file.dlRem": "⬇ Ce qui a été retiré",
+    "file.workingMax": "Qualité maximale… {0} %", "file.left": " — encore environ {0}", "file.doneMax": "Terminé : {0} — {1} défauts réparés.",
     "file.title": "Nettoyer des fichiers", "file.pick": "Fichier(s) WAV ou FLAC", "file.pickDir": "…ou un dossier entier", "file.fmt": "Format des fichiers nettoyés",
     "file.batchWork": "Fichier {0} sur {1} : {2} — nettoyage… {3} %", "file.batchSend": "Fichier {0} sur {1} : {2} — chargement… {3} %",
     "file.batchDone": "Terminé : {0} fichier(s) nettoyé(s), dans le dossier {1}", "file.batchErr": " ({0} erreur(s))",
@@ -107,14 +127,25 @@
   let F = {state: 0}, sending = -1, side = "c";
   // Several files: queue sent one after the other (B = {list, i, ok, err, dir}).
   let B = null;
-  let fmt = "wav";
-  try { fmt = localStorage.getItem("vc.fileFmt") || "wav"; } catch (e) {}
+  let fmt = "wav", qual = "normal", rem = false;
+  try {
+    fmt = localStorage.getItem("vc.fileFmt") || "wav";
+    qual = localStorage.getItem("vc.fileQ") || "normal";
+    rem = localStorage.getItem("vc.fileRem") === "1";
+  } catch (e) {}
+  $("fileRem").checked = rem;
+  const audioUrl = s => s === "o" ? "/file/original" : s === "r" ? "/file/removed" : "/file/cleaned";
+  const left = s => s >= 60 ? Math.floor(s / 60) + " min " + Math.round(s % 60) + " s" : Math.round(s) + " s";
 
   function fileRender() {
-    seg("fileFmt", fmt); seg("fileAB", side);
+    if (side === "r" && !F.removed) side = "c";
+    seg("fileFmt", fmt); seg("fileAB", side); seg("fileQ", qual);
+    $("fileQNote").hidden = qual !== "max";
+    $("fileABr").hidden = !F.removed; $("fileDlRemRow").hidden = !F.removed;
     const busy = sending >= 0 || F.state === 1 || F.state === 2;
     const batchBusy = !!(B && B.i < B.list.length);
     $("fileGo").disabled = busy || batchBusy; $("fileIn").disabled = busy || batchBusy; $("dirIn").disabled = busy || batchBusy;
+    $("fileRem").disabled = busy || batchBusy;
     $("fileCancel").hidden = !(F.state === 2 || batchBusy);
     $("fileProg").hidden = !busy;
     const pct = sending >= 0 ? sending : Math.round((F.progress || 0) * 100);
@@ -124,17 +155,18 @@
       const name = B.list[B.i].name;
       txt = sending >= 0 ? t("file.batchSend", B.i + 1, B.list.length, name, pct)
                          : t("file.batchWork", B.i + 1, B.list.length, name, Math.round((F.progress || 0) * 100));
+      if (sending < 0 && F.state === 2 && F.max && F.eta >= 0) txt += t("file.left", left(F.eta));
     } else if (B) {
       txt = t("file.batchDone", B.ok, B.dir || "cleaned") + (B.err ? t("file.batchErr", B.err) : "");
     } else if (sending >= 0) txt = t("file.sending", pct);
-    else if (F.state === 2) txt = t("file.working", pct);
-    else if (F.state === 3) txt = t("file.done", F.out, F.clicks, F.crackles);
+    else if (F.state === 2) txt = t(F.max ? "file.workingMax" : "file.working", pct) + (F.max && F.eta >= 0 ? t("file.left", left(F.eta)) : "");
+    else if (F.state === 3) txt = F.max ? t("file.doneMax", F.out, F.clicks) : t("file.done", F.out, F.clicks, F.crackles);
     else if (F.state === 4) txt = t("file.err", I18N.en["file.e." + F.error] ? t("file.e." + F.error) : F.error);
     $("fileState").textContent = txt;
     $("fileState").className = "note" + ((B ? B.err > 0 && B.i >= B.list.length : F.state === 4) ? " warn" : "");
     const done = !B && F.state === 3 && sending < 0;
     if (done && $("fileDone").hidden) {
-      $("filePlayer").src = side === "o" ? "/file/original" : "/file/cleaned";
+      $("filePlayer").src = audioUrl(side);
       $("fileDl").setAttribute("download", F.out || "");
     }
     $("fileDone").hidden = !done;
@@ -150,14 +182,24 @@
     const b = e.target.closest("button"); if (!b || b.dataset.v === side) return;
     side = b.dataset.v;
     const p = $("filePlayer"), at = p.currentTime, playing = !p.paused;
-    p.src = side === "o" ? "/file/original" : "/file/cleaned";
+    p.src = audioUrl(side);
     p.addEventListener("loadedmetadata", () => { p.currentTime = at; if (playing) p.play(); }, {once: true});
     fileRender();
+  });
+  $("fileQ").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    qual = b.dataset.v;
+    try { localStorage.setItem("vc.fileQ", qual); } catch (err) {}
+    fileRender();
+  });
+  $("fileRem").addEventListener("change", () => {
+    rem = $("fileRem").checked;
+    try { localStorage.setItem("vc.fileRem", rem ? "1" : "0"); } catch (err) {}
   });
   function upload(f, batch) {
     sending = 0; fileRender();
     const x = new XMLHttpRequest();
-    x.open("POST", "/upload?name=" + encodeURIComponent(f.name) + "&fmt=" + fmt + (batch ? "&batch=1" : ""));
+    x.open("POST", "/upload?name=" + encodeURIComponent(f.name) + "&fmt=" + fmt + (batch ? "&batch=1" : "") + (qual === "max" ? "&q=max" : "") + (rem ? "&removed=1" : ""));
     x.upload.onprogress = e => { if (e.lengthComputable) { sending = Math.round(100 * e.loaded / e.total); fileRender(); } };
     x.onloadend = () => {
       sending = -1;

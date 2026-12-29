@@ -28,7 +28,12 @@ public:
     // click is weak); a weight of 0 is the plain interpolation.
     bool solveWeighted(float* x, int start, int len, const double* c, int p, const float* prior, const double* lam);
 
+    // Diagonal of T⁻¹ (posterior variance of each sample, in units of σe²) for the
+    // system of the last successful solve.
+    void inverseDiag(int len, int p, double* out);
+
 private:
+    std::vector<double> inv_;
     bool solveImpl(float* x, int start, int len, const double* c, int p, const float* prior, double lambda, const double* lam);
     int maxGap_ = 0, maxOrder_ = 0;
     std::vector<double> rc_;   // autocorrelation of filter c

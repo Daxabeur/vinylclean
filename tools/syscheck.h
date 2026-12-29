@@ -126,7 +126,7 @@ inline RunResult run(double fs, const ChainParams& p, const std::vector<float>& 
 } // namespace check_detail
 
 // Runs everything (a few seconds on a Pi 3). Called from a thread of its own.
-constexpr double kSelfTestRef = 49.0;   // result of the self-test (x86-64 and ARM64)
+constexpr double kSelfTestRef = 66.0;   // result of the self-test (x86-64 and ARM64)
 
 inline std::string runChecks(const CheckInput& in) {
     using namespace check_detail;

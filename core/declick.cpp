@@ -191,6 +191,10 @@ void DeclickChannel::prepare(double fs, bool crackle) {
     emPrior_.assign(lmaxMax_ + wPre_ + wPost_ + 4, 0.f);
     emMin_ = std::max(1, roundi(emMinMs * 1e-3 * fs));
     emPadMin_ = roundi(emPadMinMs * 1e-3 * fs);
+    // Clicks (1.16.0, measured on bench/): no band gate after the reweighted
+    // repair (it cancelled part of good repairs) and no assumed decay of the
+    // click in the widening zones. The decrackler keeps both.
+    if (!crackle) emGate = emTauMs = 0.f;
     emTau_ = static_cast<float>(emTauMs * 1e-3 * fs);
     emPadPre_ = roundi(emPadPreMs * 1e-3 * fs);
     emPadPost_ = roundi(emPadPostMs * 1e-3 * fs);
@@ -1010,9 +1014,14 @@ void DeclickChannel::hop(const DeclickParams& prm) {
 }
 
 void DeclickChannel::hopAnalyze(const DeclickParams& prm) {
-    const float k = (prm.kOverride > 0.f && prm.intensity > 0.f) ? prm.kOverride : declickThreshold(prm.intensity);
-    kCur_ = k;
+    float k = (prm.kOverride > 0.f && prm.intensity > 0.f) ? prm.kOverride : declickThreshold(prm.intensity);
     protCur_ = prm.pitchProtect ? std::clamp(prm.protect, 0, 2) : 0;
+    // Decrackler: full (reweighted) repair of each crackle; the soft, capped
+    // repair is kept at maximum protection.
+    softRepair_ = crackle_ && protCur_ >= 2;
+    // Thresholds balanced against these repairs (bench/): slightly raised.
+    if (!softRepair_) k *= crackle_ ? 1.3f : 1.05f;
+    kCur_ = k;
     lmaxCur_ = std::clamp(roundi(prm.maxClickMs * 1e-3 * fs_), 1, lmaxMax_);
     mbOn_ = prm.multiband;
     warp_ = prm.warp;

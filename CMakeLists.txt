@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.13)
-project(vinylclean VERSION 1.15.0 LANGUAGES CXX)
+project(vinylclean VERSION 1.16.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,7 +22,8 @@ add_library(vccore STATIC
   core/lsar.cpp
   core/declick.cpp
   core/decrackle.cpp
-  core/antidist.cpp)
+  core/antidist.cpp
+  core/maxclean.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(vccore PUBLIC Threads::Threads)
 target_include_directories(vccore PUBLIC core)

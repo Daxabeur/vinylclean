@@ -25,6 +25,7 @@
 #include "http_server.h"
 #include "json.h"
 #include "platform.h"
+#include "maxclean.h"
 #include "recorder.h"
 #include "webview_gtk.h"
 
@@ -41,8 +42,10 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <fstream>
 #include <mutex>
+#include <new>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -292,12 +295,16 @@ static ma_result openDecoder(const std::string& path, const ma_decoder_config& c
 // Cleans `in` (WAV or FLAC) into `out` (fmt "wav" or "flac"), exactly like
 // vc-file: optional RIAA, then the declick → decrackle → anti-distortion chain,
 // latency compensated, the file being one side from its start.
+// maxQuality: not real time (core/maxclean), much slower, better cleaning.
+// removedOut (optional): a second file with what was taken out (input − cleaned).
 static bool cleanFile(const std::string& in, const std::string& out, const std::string& fmt, const Settings& s,
-                      const std::function<bool(double)>& progress, CleanResult& res, std::string& err) {
+                      const std::function<bool(double)>& progress, CleanResult& res, std::string& err,
+                      bool maxQuality = false, const std::string& removedOut = std::string()) {
     // Writing over the file being read would destroy it.
     {
         std::error_code ec;
-        if (std::filesystem::equivalent(vcd::u8(in), vcd::u8(out), ec) && !ec) {
+        if ((std::filesystem::equivalent(vcd::u8(in), vcd::u8(out), ec) && !ec) ||
+            (!removedOut.empty() && std::filesystem::equivalent(vcd::u8(in), vcd::u8(removedOut), ec) && !ec)) {
             err = "the output is the same file as the input: choose another name";
             return false;
         }
@@ -331,6 +338,73 @@ static bool cleanFile(const std::string& in, const std::string& out, const std::
     WavWriter ww; FlacWriter fw;
     const bool flac = (fmt == "flac");
     if (!(flac ? fw.open(out, rate, nch, bits) : ww.open(out, rate, nch, bits))) { ma_decoder_uninit(&dec); err = "cannot create the output file"; return false; }
+    WavWriter rw; FlacWriter rf;
+    const bool wantRemoved = !removedOut.empty();
+    if (wantRemoved && !(flac ? rf.open(removedOut, rate, nch, bits) : rw.open(removedOut, rate, nch, bits))) {
+        ma_decoder_uninit(&dec); err = "cannot create the output file"; return false;
+    }
+    auto closeAll = [&](bool ok) {
+        const bool a = flac ? fw.close() : ww.close();
+        const bool b = !wantRemoved || (flac ? rf.close() : rw.close());
+        if (ok && !(a && b)) { err = "write error (disk full?)"; return false; }
+        return ok;
+    };
+    auto writeRemoved = [&](const std::vector<float>& v) {
+        if (flac) return rf.write(v.data(), v.size());
+        rw.write(v.data(), v.size());
+        return true;
+    };
+
+    if (maxQuality) {
+        // The whole file in memory, cleaned in several passes.
+        bool ok = true;
+        uint64_t frames = 0;
+        try {
+            std::vector<float> x, block(size_t(4096) * nch);
+            if (total) x.reserve(size_t(total) * nch);
+            for (;;) {
+                ma_uint64 got = 0;
+                ma_decoder_read_pcm_frames(&dec, block.data(), 4096, &got);
+                for (size_t i = 0; i < size_t(got); ++i)
+                    for (int c = 0; c < nch; ++c) {
+                        float v = block[i * nch + c];
+                        if (s.riaa) v = ph[size_t(c)].tick(v, true, g, s.rumble);
+                        x.push_back(v);
+                    }
+                frames += got;
+                if (got < 4096) break;
+            }
+            ma_decoder_uninit(&dec);
+            std::vector<float> dry;
+            if (wantRemoved) dry = x;
+            std::atomic<bool> cancel{false};
+            MaxStats ms;
+            // One core is left to the sound that may be playing.
+            const int threads = std::max(1, int(std::thread::hardware_concurrency()) - 1);
+            ok = maxClean(x, nch, rate, prm, [&](double f) {
+                if (progress && !progress(std::min(0.999, f))) cancel = true;
+            }, &cancel, &ms, threads);
+            if (!ok) err = "cancelled";
+            for (size_t i = 0; ok && i < x.size(); i += block.size()) {
+                const size_t n = std::min(block.size(), x.size() - i);
+                std::vector<float> part(x.begin() + i, x.begin() + i + n);
+                if (flac) ok = fw.write(part.data(), n); else ww.write(part.data(), n);
+                if (ok && wantRemoved) {
+                    for (size_t k = 0; k < n; ++k) part[k] = dry[i + k] - part[k];
+                    ok = writeRemoved(part);
+                }
+                if (!ok) err = "write error (disk full?)";
+            }
+            res.clicks = ms.events; res.crackles = 0;
+        } catch (const std::bad_alloc&) {
+            ma_decoder_uninit(&dec);   // no effect if already closed
+            ok = false; err = "not enough memory for this file in maximum quality";
+        }
+        ok = closeAll(ok);
+        res.rate = rate; res.channels = nch; res.bits = bits; res.seconds = double(frames) / rate;
+        if (progress && ok) progress(1.0);
+        return ok;
+    }
 
     const int B = 512;
     const size_t D = size_t(ch.latency());
@@ -341,6 +415,8 @@ static bool cleanFile(const std::string& in, const std::string& out, const std::
     for (int c = 0; c < nch; ++c) { ip[c] = &pin[size_t(c) * B]; op[c] = &pout[size_t(c) * B]; }
     uint64_t readFrames = 0, produced = 0, written = 0;
     bool eof = false, ok = true;
+    std::deque<float> dry;           // input waiting for its output (for the "removed" file)
+    std::vector<float> remI;
     while (ok) {
         ma_uint64 got = 0;
         if (!eof) {
@@ -362,6 +438,7 @@ static bool cleanFile(const std::string& in, const std::string& out, const std::
                 float v = inter[size_t(i) * nch + c];
                 if (s.riaa) v = ph[size_t(c)].tick(v, true, g, s.rumble);
                 pin[size_t(c) * B + i] = v;
+                if (wantRemoved) dry.push_back(v);
             }
         for (int i = int(got); i < m; ++i) for (int c = 0; c < nch; ++c) pin[size_t(c) * B + i] = 0.f;
         ch.process(ip.data(), op.data(), m);
@@ -374,6 +451,11 @@ static bool cleanFile(const std::string& in, const std::string& out, const std::
         produced += uint64_t(m);
         if (!outI.empty()) {
             if (flac) ok = fw.write(outI.data(), outI.size()); else ww.write(outI.data(), outI.size());
+            if (wantRemoved) {
+                remI.resize(outI.size());
+                for (size_t k = 0; k < outI.size(); ++k) { remI[k] = dry.front() - outI[k]; dry.pop_front(); }
+                ok = writeRemoved(remI) && ok;
+            }
             written += outI.size() / size_t(nch);
         }
         if (progress && (produced % (uint64_t(B) * 64)) < uint64_t(B)) {
@@ -383,8 +465,8 @@ static bool cleanFile(const std::string& in, const std::string& out, const std::
         if (eof && written >= readFrames) break;
     }
     ma_decoder_uninit(&dec);
-    const bool closed = flac ? fw.close() : ww.close();
-    if (ok && !closed) { ok = false; err = "write error (disk full?)"; }
+    if (!ok && err.empty()) err = "write error (disk full?)";
+    ok = closeAll(ok);
     res.rate = rate; res.channels = nch; res.bits = bits; res.seconds = double(readFrames) / rate;
     res.clicks = ch.declickStats().repaired; res.crackles = ch.decrackleStats().repaired;
     if (progress && ok) progress(1.0);
@@ -723,7 +805,9 @@ static void usage() {
         "                    or every WAV/FLAC file of the folder IN into the folder OUT,\n"
         "                    with the saved settings, then quit\n"
         "  --sens N          (with --clean) sensitivity 0..5\n"
-        "  --fmt wav|flac    (with --clean of a folder) format of the cleaned files (default: same as each file)\n");
+        "  --fmt wav|flac    (with --clean of a folder) format of the cleaned files (default: same as each file)\n"
+        "  --quality max     (with --clean) maximum quality: not real time, much slower, better cleaning\n"
+        "  --removed         (with --clean) also write what was removed, next to the cleaned file\n");
 }
 
 int main(int argc, char** argv) {
@@ -732,6 +816,7 @@ int main(int argc, char** argv) {
     std::string cleanIn, cleanOut;
     int cleanSens = -1;
     std::string cleanFmt;
+    bool cleanMax = false, cleanRemoved = false;
     bool audioNull = false;          // tests: virtual sound cards (miniaudio "null" backend)
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -743,6 +828,8 @@ int main(int argc, char** argv) {
         else if (a == "--clean" && i + 2 < argc) { cleanIn = argv[++i]; cleanOut = argv[++i]; }
         else if (a == "--sens" && i + 1 < argc) cleanSens = std::atoi(argv[++i]);
         else if (a == "--fmt" && i + 1 < argc) cleanFmt = argv[++i];
+        else if (a == "--quality" && i + 1 < argc) cleanMax = std::string(argv[++i]) == "max";
+        else if (a == "--removed") cleanRemoved = true;
         else if (a == "--audio-null") audioNull = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a.rfind("-psn", 0) == 0) continue;
@@ -764,6 +851,17 @@ int main(int argc, char** argv) {
     if (!cleanIn.empty()) {
         Settings s = st;
         if (cleanSens >= 0) { s.declick = declickIntensityForSens(cleanSens); s.decrackle = decrackleIntensityForSens(cleanSens); }
+        // Progress on the same line (maximum quality only: it is slow).
+        std::function<bool(double)> show;
+        if (cleanMax) show = [last = -1](double p) mutable {
+            const int pc = int(100.0 * p);
+            if (pc != last) { std::fprintf(stderr, "\r%3d %%", pc); if (pc >= 100) std::fprintf(stderr, "\r      \r"); std::fflush(stderr); last = pc; }
+            return true;
+        };
+        auto removedName = [](const std::string& out) {
+            const size_t d = out.rfind('.'), sl = out.find_last_of("/\\");
+            return (d == std::string::npos || (sl != std::string::npos && d < sl)) ? out + " (removed)" : out.substr(0, d) + " (removed)" + out.substr(d);
+        };
         auto lowerExt = [](const std::string& n) {
             const size_t d = n.rfind('.');
             std::string e = d == std::string::npos ? "" : n.substr(d);
@@ -791,13 +889,16 @@ int main(int argc, char** argv) {
                 CleanResult r; std::string err;
                 std::printf("[%zu/%zu] %s → %s … ", k + 1, files.size(), n.c_str(), out.c_str());
                 std::fflush(stdout);
-                if (!cleanFile(cleanIn + "/" + n, out, fmt, s, nullptr, r, err)) {
+                const std::string rem = cleanRemoved ? vcd::uniqueRecPath(cleanOut, vcd::safeRecName(n.substr(0, n.rfind('.')) + " (removed)"), "." + fmt) : std::string();
+                if (!cleanFile(cleanIn + "/" + n, out, fmt, s, show, r, err, cleanMax, rem)) {
                     std::printf("error: %s\n", err.c_str());
                     std::filesystem::remove(vcd::u8(out), ec);
+                    if (!rem.empty()) std::filesystem::remove(vcd::u8(rem), ec);
                     ++fails;
                     continue;
                 }
-                std::printf("%.1f s, %llu clicks, %llu crackles\n", r.seconds, (unsigned long long)r.clicks, (unsigned long long)r.crackles);
+                if (cleanMax) std::printf("%.1f s, %llu damaged spots repaired\n", r.seconds, (unsigned long long)r.clicks);
+                else std::printf("%.1f s, %llu clicks, %llu crackles\n", r.seconds, (unsigned long long)r.clicks, (unsigned long long)r.crackles);
             }
             std::printf("%zu file(s) cleaned, %d error(s), in %s\n", files.size() - size_t(fails), fails, cleanOut.c_str());
             return fails ? 1 : 0;
@@ -805,8 +906,14 @@ int main(int argc, char** argv) {
         const std::string ext = lowerExt(cleanOut);
         CleanResult r; std::string err;
         const auto t0 = std::chrono::steady_clock::now();
-        if (!cleanFile(cleanIn, cleanOut, ext == ".flac" ? "flac" : "wav", s, nullptr, r, err)) { std::fprintf(stderr, "Error: %s\n", err.c_str()); return 1; }
+        if (!cleanFile(cleanIn, cleanOut, ext == ".flac" ? "flac" : "wav", s, show, r, err, cleanMax,
+                       cleanRemoved ? removedName(cleanOut) : std::string())) { std::fprintf(stderr, "Error: %s\n", err.c_str()); return 1; }
         const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        if (cleanMax) {
+            std::printf("%s: %.1f s, %u Hz, %d channel(s), %d bits; maximum quality, %llu damaged spots repaired; %.1f s of computing\n",
+                        cleanOut.c_str(), r.seconds, r.rate, r.channels, r.bits, (unsigned long long)r.clicks, sec);
+            return 0;
+        }
         std::printf("%s: %.1f s, %u Hz, %d channel(s), %d bits; %llu clicks, %llu crackles repaired; %.1f s of computing\n",
                     cleanOut.c_str(), r.seconds, r.rate, r.channels, r.bits, (unsigned long long)r.clicks, (unsigned long long)r.crackles, sec);
         return 0;
@@ -868,15 +975,20 @@ int main(int argc, char** argv) {
         double progress = 0, seconds = 0;
         std::string name, inPath, outPath, outName, fmt, error, inType;
         bool batch = false;          // several files: each one written to <recordings>/cleaned
+        bool maxQuality = false, removed = false;
+        double eta = -1;             // seconds left (maximum quality), −1 = not known yet
+        std::string removedPath, removedName;
         uint64_t clicks = 0, crackles = 0;
         std::thread th;
         std::atomic<bool> cancel{false};
     } job;
     auto fileJson = [&]() {
         std::lock_guard<std::mutex> lk(job.m);
-        char b[256];
-        std::snprintf(b, sizeof b, ",\"state\":%d,\"progress\":%.3f,\"sec\":%.1f,\"clicks\":%llu,\"crackles\":%llu,\"fmt\":\"%s\"}",
-                      job.state, job.progress, job.seconds, (unsigned long long)job.clicks, (unsigned long long)job.crackles, job.fmt.c_str());
+        char b[320];
+        std::snprintf(b, sizeof b, ",\"state\":%d,\"progress\":%.3f,\"sec\":%.1f,\"clicks\":%llu,\"crackles\":%llu,\"fmt\":\"%s\","
+                      "\"max\":%s,\"removed\":%s,\"eta\":%.0f}",
+                      job.state, job.progress, job.seconds, (unsigned long long)job.clicks, (unsigned long long)job.crackles, job.fmt.c_str(),
+                      job.maxQuality ? "true" : "false", job.removed ? "true" : "false", job.eta);
         return "{\"type\":\"file\",\"name\":\"" + jsonEscape(job.name) + "\",\"out\":\"" + jsonEscape(job.outName) +
                "\",\"error\":\"" + jsonEscape(job.error) + "\",\"batch\":" + (job.batch ? "true" : "false") +
                ",\"outDir\":\"" + jsonEscape(batchDir) + "\"" + b;
@@ -960,9 +1072,11 @@ int main(int argc, char** argv) {
         if (job.state != 3) return {};
         if (path == "/file/cleaned") return {job.outPath, job.fmt == "flac" ? "audio/flac" : "audio/wav", ""};
         if (path == "/file/download") return {job.outPath, job.fmt == "flac" ? "audio/flac" : "audio/wav", job.outName};
+        if (job.removed && path == "/file/removed") return {job.removedPath, job.fmt == "flac" ? "audio/flac" : "audio/wav", ""};
+        if (job.removed && path == "/file/removed-download") return {job.removedPath, job.fmt == "flac" ? "audio/flac" : "audio/wav", job.removedName};
         return {};
     };
-    cb.upload = [&](const std::string& name, const std::string& fmtIn, bool batch, uint64_t length,
+    cb.upload = [&](const std::string& name, const std::string& fmtIn, bool batch, bool maxQuality, bool removed, uint64_t length,
                     const std::function<size_t(char*, size_t)>& read) -> std::string {
         const size_t dot = name.rfind('.');
         std::string ext = dot == std::string::npos ? "" : name.substr(dot);
@@ -974,12 +1088,14 @@ int main(int argc, char** argv) {
             if (job.th.joinable()) job.th.join();
             job.state = 1; job.progress = 0; job.name = name; job.error.clear(); job.outName.clear(); job.batch = batch;
             job.fmt = (fmtIn == "flac") ? "flac" : "wav";
+            job.maxQuality = maxQuality; job.removed = removed; job.eta = -1;
+            job.removedPath.clear(); job.removedName.clear();
             job.inPath = tmpDir + "/input" + ext;
             job.inType = ext == ".flac" ? "audio/flac" : "audio/wav";
             job.cancel = false;
         }
         wantFile = true;
-        if (vcd::freeBytes(tmpDir) < length * 3 + (uint64_t(200) << 20)) {
+        if (vcd::freeBytes(tmpDir) < length * (removed ? 4 : 3) + (uint64_t(200) << 20)) {
             std::lock_guard<std::mutex> lk(job.m); job.state = 4; job.error = "no_space"; wantFile = true; return "not enough disk space";
         }
         FILE* f = vcd::openUtf8(job.inPath, "wb");
@@ -999,25 +1115,38 @@ int main(int argc, char** argv) {
         std::string base = name.substr(0, name.rfind('.'));
         job.outName = base + " (clean)." + job.fmt;
         job.outPath = tmpDir + "/output." + job.fmt;
+        if (removed) { job.removedPath = tmpDir + "/removed." + job.fmt; job.removedName = base + " (removed)." + job.fmt; }
         if (batch) {
             // Several files: each one goes straight into <recordings>/cleaned (never overwritten).
             std::error_code ec;
             std::filesystem::create_directories(vcd::u8(batchDir), ec);
             job.outPath = vcd::uniqueRecPath(batchDir, vcd::safeRecName(base + " (clean)"), "." + job.fmt);
             job.outName = job.outPath.substr(batchDir.size() + 1);
+            if (removed) {
+                job.removedPath = vcd::uniqueRecPath(batchDir, vcd::safeRecName(base + " (removed)"), "." + job.fmt);
+                job.removedName = job.removedPath.substr(batchDir.size() + 1);
+            }
         }
         job.th = std::thread([&job, &wantFile, snap] {
             CleanResult r; std::string e;
-            std::string in, out, fmt;
-            { std::lock_guard<std::mutex> lk(job.m); in = job.inPath; out = job.outPath; fmt = job.fmt; }
+            std::string in, out, fmt, remPath;
+            bool maxq = false;
+            { std::lock_guard<std::mutex> lk(job.m); in = job.inPath; out = job.outPath; fmt = job.fmt; remPath = job.removedPath; maxq = job.maxQuality; }
             auto t0 = std::chrono::steady_clock::now();
+            const auto start = t0;
             const bool ok = cleanFile(in, out, fmt, snap, [&](double p) {
                 std::lock_guard<std::mutex> lk(job.m); job.progress = p;
+                const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                job.eta = (maxq && p > 0.05 && el > 3) ? el * (1.0 - p) / p : -1;
                 if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(200)) { t0 = std::chrono::steady_clock::now(); wantFile = true; }
                 return !job.cancel.load();
-            }, r, e);
+            }, r, e, maxq, remPath);
             std::lock_guard<std::mutex> lk(job.m);
-            if (!ok && job.batch) { std::error_code ec; std::filesystem::remove(vcd::u8(out), ec); }   // no half file left in the folder
+            if (!ok && job.batch) {   // no half file left in the folder
+                std::error_code ec;
+                std::filesystem::remove(vcd::u8(out), ec);
+                if (!remPath.empty()) std::filesystem::remove(vcd::u8(remPath), ec);
+            }
             job.state = ok ? 3 : 4; job.error = ok ? "" : e; job.seconds = r.seconds; job.clicks = r.clicks; job.crackles = r.crackles;
             job.progress = ok ? 1.0 : job.progress;
             wantFile = true;

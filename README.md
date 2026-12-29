@@ -35,7 +35,7 @@ Turntable → (phono preamp) → USB sound card → Pi: vc-live → sound card o
 - **One core per channel**: the two channels are processed in parallel (same sound, about 1.7× less time per period).
 - **Bilingual control page** (English / French), synchronized across all open screens.
 - **Desktop version** for Windows (.exe) and Linux (AppImage), with **file cleaning** (WAV / FLAC): one file, several
-  files or a whole folder at once.
+  files or a whole folder at once, and a **Maximum quality** mode (slower, not real time).
 
 Original work ("clean-room"): no code from any commercial restoration software was used, decompiled or imitated.
 Only published methods are used; the sources are listed at the end of this document.
@@ -456,8 +456,9 @@ Rayner) keeps what can be kept:
 3. New interpolation where each sample is pulled towards the original with a weight β·σ²/click²: where the click is
    strong, plain interpolation; where it is weak (its start, its tail), the original almost as is. Repeated 4 times.
    For long clicks, the estimate taken from the other channel is combined in the same way.
-4. Safety net: a gentle band gate (4 bands, zero-phase filters) keeps the original in the bands where the music
-   clearly dominates.
+4. Decrackler only: a band safety net keeps the original in the bands where the music clearly dominates. For the
+   declicker, this net and the decay of step 2 were removed in 1.16.0: on the bench they cancelled part of the good
+   repairs.
 
 On the test bench (synthetic music + real clicks, truth known), at sensitivity 3: about 18 % more audible clicks
 fully removed, a little more crackle removed, and about two times fewer spots where the result is worse than the
@@ -510,6 +511,7 @@ Stop the service first: `sudo systemctl stop vinylclean-live`, then `vc-live`.
 arecord -D hw:0,0 -f S32_LE -r 48000 -c 2 -d 180 side.wav
 vc-file side.wav side_s3.wav --sens 3
 vc-file side.wav side_removed.wav --sens 3 --mode removed    # what is taken out
+vc-file side.wav side_max.wav --sens 3 --quality max          # maximum quality (not real time)
 vc-file side.wav side_ad.wav --antidist on --arm-length 222 --align stevenson --stylus elliptical   # whole side, from its start
 ```
 
@@ -536,13 +538,19 @@ the measured drift is shown in "Sound card and quality").
 
 **Clean files**: choose a WAV or FLAC file, the output format (WAV or FLAC), then **Clean**. The current settings are
 used (sensitivity, protection, phono preamp, anti-distortion; the file is treated as one side from its start). When it is
-done, listen to **Original / Cleaned** at the same position, then **Download**. A 20-minute side takes about a minute.
-Everything stays on your computer.
+done, listen to **Original / Cleaned** at the same position, then **Download**. A 20-minute side takes about a minute
+in normal quality. Everything stays on your computer.
+- **Maximum quality**: choose it before **Clean**. Several passes over the whole file, order-240 models, analysis of
+  what comes before and after each instant. Progress bar, time left, **Cancel**. Count about the duration of the music
+  on an ordinary PC (less with several cores). Long files at 96 kHz need a lot of memory (several GB). Sensitivity and
+  maximum click length apply; "fine repair" and "linked channels" only concern normal quality.
+- **What was removed**: tick the box to also get a "… (removed)" file to listen to.
 - **Several files or a whole folder**: select several files (or the folder button). They are cleaned one after the other
   and each one goes straight into the `cleaned` folder next to your recordings (`Music/vinylclean/cleaned`), named
-  "… (clean)", never overwritten. **Cancel** stops after the file in progress.
+  "… (clean)", never overwritten. **Cancel** stops everything.
 - Without the window: `vinylclean --clean INPUT_FOLDER OUTPUT_FOLDER [--fmt wav|flac]` cleans every WAV / FLAC file of
-  a folder (or `--clean IN.wav OUT.wav` for one file).
+  a folder (or `--clean IN.wav OUT.wav` for one file). Add `--quality max` for maximum quality, `--removed` for the
+  file with what was taken out.
 
 **The window**: on Linux the page opens in a real window of the program (WebKitGTK, present on most desktops:
 GNOME, Xfce, Cinnamon, MATE…; nothing to install). Without WebKitGTK, and on Windows, it opens in an app window of
@@ -559,6 +567,28 @@ version is not affected.
 **Automatic builds** (GitHub Actions): every push is compiled and tested (Pi version on x86 and on ARM 64-bit, desktop
 .exe and AppImage). When a release is published on GitHub, the .exe and the AppImage are built and attached to it by
 themselves (`.github/workflows/`).
+
+---
+
+## Measurements (bench)
+
+`bench/` makes synthetic music (8 styles), adds damage to it (including real clicks taken from the silent grooves of
+records) and measures the result. "Removed" = the click is no longer audible according to a simple masking model.
+Sensitivity 3, 48 kHz, tuning music:
+
+| | 1.15.0 | 1.16.0 real time | 1.16.0 maximum quality |
+|---|---|---|---|
+| Audible clicks removed | 33.6 % | 40.4 % | 58.2 % |
+| Crackle reduced by | 4.4 dB | 5.2 dB | 7.8 dB |
+| Spots worse than the input, per minute | 7.0 | 6.8 | 6.3 |
+| False detections on clean music, per minute | 8.4 | 6.6 | 8.9 |
+
+On music kept aside (13 pieces, 5 of them real, 44.1 / 48 / 96 kHz) the gains are smaller: see `bench/README.md`.
+
+```bash
+python3 bench/make_music.py --out /tmp/music
+python3 bench/run.py --bin build/vc-file --music /tmp/music --lib my_clicks.npz --args "--sens 3"
+```
 
 ---
 
@@ -588,8 +618,9 @@ estimation. Local dynamic threshold, isolation test, protection of attacks and p
 passes, a third detector for obvious big clicks (by their size), then the **fine repair** (reweighted LSAR
 interpolation, higher order for long clicks).
 
-**Decrackle**: the same engine with a "crackle" profile: repairs ≤ 0.5 ms, soft Wiener-type repair (only the part
-that exceeds the expected interpolation error is removed), capped amplitude.
+**Decrackle**: the same engine with a "crackle" profile: repairs ≤ 0.5 ms with the fine repair. At "Maximum"
+protection: soft Wiener-type repair (only the part exceeding the expected interpolation error is removed), capped
+amplitude.
 
 **Anti-distortion**: groove velocity recovered through the exact inverse RIAA curve; ×2 oversampling (Kaiser-window
 half-band filter, with a second filter giving the exact, perfectly aligned derivative); tracing and tracking-error
@@ -605,7 +636,7 @@ variables.
 ## Project structure
 
 ```
-core/       DSP: ar, lsar, declick, decrackle (+ chain), antidist (anti-distortion), riaa.h, presets.h
+core/       DSP: ar, lsar, declick, decrackle (+ chain), maxclean (maximum quality), antidist, riaa.h, presets.h
 tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, autosens.h, drift.h, levels.h, recorder.h,
             usbkey.h, syscheck.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h
 web/        index.html (control page, English / French)
@@ -613,6 +644,7 @@ desktop/    Windows / Linux version (vc_desktop.cpp, http_server.*, webview_gtk.
 .github/    workflows: tests on every push (ci.yml), .exe + AppImage attached to each release (release.yml)
 tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, test_check.cpp, page_test_server.cpp, synth.h
 scripts/    install.sh, kiosk-install.sh, vc-usb, vc-power and vc-update (helpers), systemd services, default options
+bench/      measurement bench (music, damage, scores) — Python
 cmake/      cross-compilation (PC → Pi), optional
 ```
 
@@ -627,6 +659,9 @@ cd build && ctest
 ## Sources
 
 - S. J. Godsill, P. J. W. Rayner, *Digital Audio Restoration*, Springer, 1998.
+- M. Niedźwiecki, M. Ciołek, "Elimination of impulsive disturbances from archive audio signals using bidirectional
+  processing", IEEE TASLP, 2013; M. Ciołek, M. Niedźwiecki, detection with prediction and interpolation errors,
+  ICASSP 2017 (maximum quality).
 - S. V. Vaseghi, P. J. W. Rayner, impulse detection with an AR model, matched filter and LSAR, IEE Proc., 1990.
 - A. J. E. M. Janssen, R. N. J. Veldhuis, L. B. Vries, "Adaptive interpolation of discrete-time signals that can be modeled as autoregressive processes", IEEE TASSP, 1986.
 - A. Özdoğru, "Comparison of Autoregressive Model Based Perceptible Click Detection Algorithms", POSTER 2022, CTU Prague.

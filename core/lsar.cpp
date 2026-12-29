@@ -20,6 +20,7 @@ void LsarInterpolator::prepare(int maxGap, int maxOrder) {
     ek_.assign(maxGap + maxOrder, 0.0);
     b_.assign(maxGap, 0.0);
     chol_.assign(static_cast<size_t>(maxGap) * (maxOrder + 1), 0.0);
+    inv_.assign(chol_.size(), 0.0);
 }
 
 bool LsarInterpolator::solve(float* x, int start, int len, const double* c, int p) {
@@ -105,6 +106,26 @@ bool LsarInterpolator::solveImpl(float* x, int start, int len, const double* c, 
     }
     for (int i = 0; i < len; ++i) x[start + i] = static_cast<float>(b_[i]);
     return true;
+}
+
+// Takahashi recursion: the entries of the inverse inside the band only need
+// entries inside the band.
+void LsarInterpolator::inverseDiag(int len, int p, double* out) {
+    const int w = p + 1;
+    // inv_[i*w + d] = Z[i][i+d]
+    for (int i = len - 1; i >= 0; --i) {
+        const double lii = chol_[i * w];
+        const int kEnd = std::min(len - 1, i + p);
+        for (int j = kEnd; j >= i; --j) {
+            double s = 0.0;
+            for (int k = i + 1; k <= kEnd; ++k) {
+                const int a = std::min(k, j), b = std::max(k, j);
+                s += chol_[k * w + (k - i)] * inv_[a * w + (b - a)];
+            }
+            inv_[i * w + (j - i)] = ((i == j ? 1.0 / lii : 0.0) - s) / lii;
+        }
+        out[i] = inv_[i * w];
+    }
 }
 
 } // namespace vc

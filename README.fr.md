@@ -36,7 +36,7 @@ Platine → (préampli phono) → carte son USB → Pi : vc-live → sortie de l
 - **Un cœur par canal** : les deux canaux sont traités en parallèle (même son, environ 1,7 fois moins de temps par période).
 - **Page de réglage bilingue** (anglais / français), synchronisée sur tous les écrans ouverts.
 - **Version de bureau** pour Windows (.exe) et Linux (AppImage), avec **nettoyage de fichiers** (WAV / FLAC) : un fichier,
-  plusieurs fichiers ou un dossier entier d'un coup.
+  plusieurs fichiers ou un dossier entier d'un coup, et un mode **Qualité maximale** (plus lent, hors temps réel).
 
 Création originale (« clean-room ») : aucun code d'un logiciel de restauration commercial n'a été utilisé,
 décompilé ou imité. Seules des méthodes publiées sont utilisées ; les sources sont en fin de document.
@@ -474,8 +474,9 @@ qu'à moitié juste. La réparation fine (travail original, dans l'esprit des mo
 3. Nouvelle interpolation où chaque échantillon est tiré vers l'original avec un poids β·σ²/clic² : là où le clic est
    fort, interpolation pure ; là où il est faible (son début, sa queue), l'original presque tel quel. Répété 4 fois.
    Pour les longs clics, l'estimation tirée de l'autre canal est combinée de la même façon.
-4. Filet de sécurité : une porte douce par bandes (4 bandes, filtres à phase nulle) garde l'original dans les bandes où
-   la musique domine nettement.
+4. Pour le dé-crackle seulement : un filet de sécurité par bandes garde l'original dans les bandes où la musique
+   domine nettement. Pour le déclick, ce filet et la décroissance du point 2 ont été retirés en 1.16.0 : au banc
+   d'essai, ils annulaient une partie des bonnes réparations.
 
 Au banc d'essai (musiques synthétiques + vrais clics, vérité connue), à la sensibilité 3 : environ 18 % de clics
 audibles entièrement enlevés en plus, un peu plus de craquements enlevés, et environ deux fois moins d'endroits où le
@@ -528,6 +529,7 @@ Arrête d'abord le service : `sudo systemctl stop vinylclean-live`, puis `vc-liv
 arecord -D hw:0,0 -f S32_LE -r 48000 -c 2 -d 180 face.wav
 vc-file face.wav face_s3.wav --sens 3
 vc-file face.wav face_enleve.wav --sens 3 --mode removed    # ce qui est retiré
+vc-file face.wav face_max.wav --sens 3 --quality max        # qualité maximale (hors temps réel)
 vc-file face.wav face_ad.wav --antidist on --arm-length 222 --align stevenson --stylus elliptical   # face entière, depuis le début
 ```
 
@@ -556,12 +558,19 @@ millisecondes de latence en plus ; la dérive mesurée s'affiche dans « Carte s
 **Nettoyer des fichiers** : choisis un fichier WAV ou FLAC, le format de sortie (WAV ou FLAC), puis **Nettoyer**. Les réglages
 actuels sont utilisés (sensibilité, protection, préampli phono, anti-distorsion ; le fichier est traité comme une face depuis
 son début). À la fin, écoute **Original / Nettoyé** au même endroit, puis **Télécharger**. Une face de 20 minutes prend environ
-une minute. Tout reste sur ton ordinateur.
+une minute en qualité normale. Tout reste sur ton ordinateur.
+- **Qualité maximale** : choisis-la avant **Nettoyer**. Plusieurs passes sur tout le fichier, modèles d'ordre 240,
+  analyse de ce qui précède et de ce qui suit chaque instant. Barre de progression, temps restant, **Annuler**. Compte
+  à peu près la durée du morceau sur un PC courant (moins avec plusieurs cœurs). Il faut de la mémoire pour les longs
+  fichiers à 96 kHz (plusieurs Go). La « longueur max d'un clic » et la sensibilité sont respectées ; les réglages
+  « réparation fine » et « canaux liés » ne concernent que la qualité normale.
+- **Ce qui a été retiré** : coche la case pour obtenir en plus un fichier « … (removed) » à écouter.
 - **Plusieurs fichiers ou un dossier entier** : sélectionne plusieurs fichiers (ou le bouton du dossier). Ils sont nettoyés
   l'un après l'autre et chacun va directement dans le dossier `cleaned` à côté de tes enregistrements
-  (`Musique/vinylclean/cleaned`), nommé « … (clean) », jamais écrasé. **Annuler** s'arrête après le fichier en cours.
+  (`Musique/vinylclean/cleaned`), nommé « … (clean) », jamais écrasé. **Annuler** arrête tout.
 - Sans fenêtre : `vinylclean --clean DOSSIER_ENTRÉE DOSSIER_SORTIE [--fmt wav|flac]` nettoie tous les fichiers WAV / FLAC
-  d'un dossier (ou `--clean ENTRÉE.wav SORTIE.wav` pour un seul fichier).
+  d'un dossier (ou `--clean ENTRÉE.wav SORTIE.wav` pour un seul fichier). Ajouter `--quality max` pour la qualité
+  maximale, `--removed` pour le fichier de ce qui a été retiré.
 
 **La fenêtre** : sous Linux, la page s'ouvre dans une vraie fenêtre du programme (WebKitGTK, présent sur la plupart des
 bureaux : GNOME, Xfce, Cinnamon, MATE… ; rien à installer). Sans WebKitGTK, et sous Windows, elle s'ouvre dans une
@@ -579,6 +588,29 @@ Linux. La version Raspberry Pi n'est pas modifiée.
 **Compilation automatique** (GitHub Actions) : chaque envoi (push) est compilé et testé (version Pi sur x86 et sur ARM
 64 bits, .exe et AppImage du bureau). Quand une release est publiée sur GitHub, le .exe et l'AppImage sont fabriqués et
 joints tout seuls (`.github/workflows/`).
+
+---
+
+## Mesures (banc d'essai)
+
+`bench/` fabrique des musiques synthétiques (8 styles), y ajoute des défauts (dont de vrais clics extraits des silences
+de disques) et mesure le résultat. « Enlevé » = le clic n'est plus audible selon un modèle simple de masquage.
+Sensibilité 3, 48 kHz, musiques de réglage :
+
+| | 1.15.0 | 1.16.0 temps réel | 1.16.0 Qualité maximale |
+|---|---|---|---|
+| Clics audibles enlevés | 33,6 % | 40,4 % | 58,2 % |
+| Craquement réduit de | 4,4 dB | 5,2 dB | 7,8 dB |
+| Endroits pires que l'entrée, par minute | 7,0 | 6,8 | 6,3 |
+| Fausses détections sur musique propre, par minute | 8,4 | 6,6 | 8,9 |
+
+Sur des musiques mises de côté (13 morceaux dont 5 réels, 44,1 / 48 / 96 kHz), les gains sont plus faibles : voir
+`bench/README.md`.
+
+```bash
+python3 bench/make_music.py --out /tmp/musique
+python3 bench/run.py --bin build/vc-file --music /tmp/musique --lib mes_clics.npz --args "--sens 3"
+```
 
 ---
 
@@ -608,8 +640,9 @@ du modèle. Seuil dynamique local, test d'isolement, protection des attaques et 
 passes, un troisième détecteur pour les gros clics évidents (par leur taille), puis la **réparation fine**
 (interpolation LSAR repondérée, ordre plus élevé pour les longs clics).
 
-**Dé-crackle** : le même moteur en profil « craquements » : réparations ≤ 0,5 ms, réparation douce de type Wiener (on
-ne retire que la part qui dépasse l'erreur attendue de l'interpolation), amplitude plafonnée.
+**Dé-crackle** : le même moteur en profil « craquements » : réparations ≤ 0,5 ms avec la réparation fine. En protection
+« Maximale » : réparation douce de type Wiener (on ne retire que la part qui dépasse l'erreur attendue de
+l'interpolation), amplitude plafonnée.
 
 **Anti-distorsion** : vitesse du sillon retrouvée par la courbe RIAA inverse exacte ; suréchantillonnage ×2 (filtre
 demi-bande à fenêtre de Kaiser, avec un second filtre qui donne la dérivée exacte, parfaitement alignée) ; termes de
@@ -627,7 +660,7 @@ La page web tourne dans un fil de priorité basse et passe ses réglages à l'au
 Le code (commentaires, messages, options) est en anglais ; la page de réglage est en anglais et en français.
 
 ```
-core/       DSP : ar, lsar, declick, decrackle (+ chaîne), antidist (anti-distorsion), riaa.h, presets.h
+core/       DSP : ar, lsar, declick, decrackle (+ chaîne), maxclean (qualité maximale), antidist, riaa.h, presets.h
 tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, autosens.h, drift.h, levels.h, recorder.h,
             usbkey.h, syscheck.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h
 web/        index.html (page de réglage, anglais / français)
@@ -635,6 +668,7 @@ desktop/    version Windows / Linux (vc_desktop.cpp, http_server.*, webview_gtk.
 .github/    workflows : tests à chaque envoi (ci.yml), .exe + AppImage joints à chaque release (release.yml)
 tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, test_check.cpp, page_test_server.cpp, synth.h
 scripts/    install.sh, kiosk-install.sh, vc-usb, vc-power et vc-update (assistants), services systemd, options par défaut
+bench/      banc de mesure (musiques, défauts, scores) — Python
 cmake/      compilation croisée (PC → Pi), facultatif
 ```
 
@@ -643,7 +677,7 @@ cmake/      compilation croisée (PC → Pi), facultatif
 Voir la liste complète dans [README.md](README.md#sources) : Godsill & Rayner (1998), Vaseghi & Rayner (1990),
 Janssen et al. (1986), Özdoğru (2022, 2025), Rund et al. (2021), Rajmic & Klimek (2004), Bello et al. (2005),
 IEC 60098, Löfgren (1938), Baerwald (1941), Stevenson (1966), Corrington (1951), Woodward & Fox (1947),
-ITU-R BS.1770-4, méthode « DR » (Pleasurize Music Foundation), J. O. Smith (rééchantillonnage), Esquef et al. (2002,
+Niedźwiecki & Ciołek (2013, 2017 : détection dans les deux sens), ITU-R BS.1770-4, méthode « DR » (Pleasurize Music Foundation), J. O. Smith (rééchantillonnage), Esquef et al. (2002,
 prédiction déformée : essayée avec `vc-file --warp`, pas meilleure sur les bancs d'essai, donc désactivée), libFLAC,
 RFC 6455, miniaudio.
 
