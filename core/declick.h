@@ -36,6 +36,7 @@ struct DeclickParams {
 
 struct DeclickStats {
     uint64_t repaired      = 0;  // repaired clicks
+    uint64_t found         = 0;  // probable clicks, repaired or not (maximum protection leaves most of them)
     uint64_t protectedHits = 0;  // candidates rejected by pitch protection
     uint64_t tooLong       = 0;  // zones longer than the maximum length
     uint64_t overBudget    = 0;  // clicks skipped for lack of computing time

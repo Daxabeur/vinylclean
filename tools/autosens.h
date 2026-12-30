@@ -12,7 +12,7 @@
 // Next to a threshold (± 25 %), the current setting is kept: no back and forth.
 //
 // At least 45 s of music are needed. The measurement starts again on a new side,
-// when the sensitivity changes (by hand or by the Auto mode) and on a restart.
+// when the sensitivity or the protection changes and on a restart.
 // Used by the Auto mode only (not fed when the sensitivity is set by hand), which
 // applies it by itself (the program does it: no need for the page to be open).
 // Original work.
@@ -27,17 +27,21 @@ class AutoSens {
 public:
     static constexpr double kMinSeconds = 45.0;
 
-    // Once a second or so. clicks: total of the clicks repaired since the start;
+    // Once a second or so. clicks: total of the clicks found since the start;
     // sideSec: seconds of music of the side; armUp: no groove at the moment;
     // sideCount: number of sides started; sens: sensitivity in use (−1 custom).
-    void update(uint64_t clicks, double sideSec, bool armUp, unsigned sideCount, int sens) {
-        if (!init_ || sens != sens_ || sideCount != side_ || sideSec < lastSec_ || clicks < lastClicks_) {
+    void update(uint64_t clicks, double sideSec, bool armUp, unsigned sideCount, int sens, int protect = 1) {
+        // Clicks counted as the detector of 1.16 did (the thresholds were set with it;
+        // measured on real records: 1.7 times more are found since 1.17 at normal protection).
+        static const double same[3] = {1.0, 0.6, 0.95};
+        const double k = same[protect < 0 ? 0 : protect > 2 ? 2 : protect];
+        if (!init_ || sens != sens_ || protect != protect_ || sideCount != side_ || sideSec < lastSec_ || clicks < lastClicks_) {
             sec_ = 0; clicks_ = 0;
         } else {
             const double dt = sideSec - lastSec_;
-            if (!armUp && dt > 0 && dt <= 5) { sec_ += dt; clicks_ += double(clicks - lastClicks_); }
+            if (!armUp && dt > 0 && dt <= 5) { sec_ += dt; clicks_ += k * double(clicks - lastClicks_); }
         }
-        init_ = true; sens_ = sens; side_ = sideCount; lastSec_ = sideSec; lastClicks_ = clicks;
+        init_ = true; sens_ = sens; protect_ = protect; side_ = sideCount; lastSec_ = sideSec; lastClicks_ = clicks;
     }
     // Seconds of music measured so far, clicks per second (NAN before any music).
     double seconds() const { return sec_; }
@@ -63,6 +67,7 @@ public:
 private:
     bool init_ = false;
     int sens_ = -2;
+    int protect_ = 1;
     unsigned side_ = 0;
     double lastSec_ = 0, sec_ = 0, clicks_ = 0;
     uint64_t lastClicks_ = 0;

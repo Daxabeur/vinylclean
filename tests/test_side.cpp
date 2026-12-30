@@ -192,7 +192,7 @@ int main() {
         check("auto sens: nothing before 45 s of music", a.suggestion(), -1, 0);
         for (int sec = 45; sec <= 50; ++sec) { a.update(c, sec, false, 1, 3); c += 11; }
         check("... then a suggestion (11/s at 3 -> 4)", a.suggestion(), 4, 0);
-        check("... rate (clicks/s)", a.rate(), 11.0, 0.01);
+        check("... rate (clicks/s)", a.rate(), 0.6 * 11.0, 0.01);
         a.update(c, 51, false, 1, 4);
         check("... sensitivity changed: measured again", a.suggestion(), -1, 0);
         for (int sec = 52; sec <= 120; ++sec) { a.update(c, sec, sec > 60 && sec < 100, 1, 4); }

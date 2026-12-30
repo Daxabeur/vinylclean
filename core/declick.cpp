@@ -1396,6 +1396,7 @@ void DeclickChannel::hopRepair(const DeclickParams& prm, const DeclickChannel* o
             sure_[gi] = g.ok && certain(g, other, alone ? 0.f : kNearMargin);
         }
         else for (size_t gi = 0; gi < gaps_.size(); ++gi) sure_[gi] = gaps_[gi].ok;
+        for (const Gap& g : gaps_) stats_.found += g.ok;
         // The finer models (few per hop) and their computing time go to the longest
         // clicks, the ones that need them most, wherever they are in the hop.
         int fine[2] = {-1, -1};
@@ -1677,6 +1678,7 @@ DeclickStats Declicker::stats() const {
     for (const auto& c : ch_) {
         const auto& t = c.stats();
         s.repaired += t.repaired;
+        s.found += t.found;
         s.protectedHits += t.protectedHits;
         s.tooLong += t.tooLong;
         s.hfOnly += t.hfOnly;

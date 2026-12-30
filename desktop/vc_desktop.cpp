@@ -81,7 +81,7 @@ struct Shared {
     std::atomic<unsigned> adNewSide{0};
     std::atomic<float> adRadius{0.f}, adTrack{0.f}, adGroove{0.f}, adSide{-1.f};
     std::atomic<bool>  adReady{false};
-    std::atomic<unsigned long long> repaired{0}, crackles{0};
+    std::atomic<unsigned long long> repaired{0}, crackles{0}, found{0};
     std::atomic<unsigned> xruns{0};
     std::atomic<float> load{0.f}, loadMax{0.f};
     std::atomic<float> peakIn[2], peakOut[2];
@@ -670,6 +670,7 @@ struct Engine {
         }
         s->repaired.store(dec.declickStats().repaired, r);
         s->crackles.store(dec.decrackleStats().repaired, r);
+        s->found.store(dec.declickStats().found, r);
         for (int c = 0; c < 2; ++c) {
             s->peakIn[c].store(std::fmax(pinPk[c], s->peakIn[c].load(r)), r);
             s->peakOut[c].store(std::fmax(poutPk[c], s->peakOut[c].load(r)), r);
@@ -1362,7 +1363,7 @@ int main(int argc, char** argv) {
                 st.declick = declickIntensityForSens(3); st.decrackle = decrackleIntensityForSens(3); cur = 3;
                 pushToShared(st); dirty = true; changed = true;
             }
-            if (st.sensAuto) autoSens.update(sh.repaired.load(), side.seconds, side.armUp, side.sideCount, cur);
+            if (st.sensAuto) autoSens.update(sh.found.load(), side.seconds, side.armUp, side.sideCount, cur, st.protect);
             else autoSens = AutoSens{};
             const int g = autoSens.suggestion();
             if (st.sensAuto && g > 0 && g != cur) {
