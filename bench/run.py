@@ -20,7 +20,7 @@ def seed_of(*s):
 def run_bin(a, x, fs, tmp, tag):
     i, o = os.path.join(tmp, tag + "_in.wav"), os.path.join(tmp, tag + "_out.wav")
     sf.write(i, x.astype(np.float32), fs, subtype="FLOAT")
-    subprocess.run([a.bin, i, o, "--float"] + shlex.split(a.args), check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([a.bin, i, o, "--float"] + shlex.split(a.args), check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     y, _ = sf.read(o, always_2d=True)
     os.remove(i), os.remove(o)
     return y

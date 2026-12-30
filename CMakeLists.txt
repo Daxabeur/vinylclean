@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.13)
-project(vinylclean VERSION 1.16.0 LANGUAGES CXX)
+project(vinylclean VERSION 1.17.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,7 +23,7 @@ add_library(vccore STATIC
   core/declick.cpp
   core/decrackle.cpp
   core/antidist.cpp
-  core/maxclean.cpp)
+  core/maxclean.cpp core/nndetect.cpp core/evidence.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(vccore PUBLIC Threads::Threads)
 target_include_directories(vccore PUBLIC core)
@@ -60,6 +60,11 @@ add_test(NAME check COMMAND vc-tests-check)
 add_executable(vc-tests-crackle tests/test_decrackle.cpp)
 target_include_directories(vc-tests-crackle PRIVATE tools tests)
 target_link_libraries(vc-tests-crackle vccore)
+
+add_executable(vc-tests-strict tests/test_strict.cpp)
+target_include_directories(vc-tests-strict PRIVATE tools tests)
+target_link_libraries(vc-tests-strict vccore)
+add_test(NAME strict COMMAND vc-tests-strict --quick)
 
 # ---- Real-time playback (ALSA) ----
 find_package(PkgConfig QUIET)

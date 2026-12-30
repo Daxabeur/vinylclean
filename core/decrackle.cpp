@@ -1,4 +1,7 @@
 // vinylclean — Decrackle and chain. Original work.
+#ifdef VC_DEV
+#include <cstdio>
+#endif
 #include "decrackle.h"
 #include <cmath>
 #include <cstring>
@@ -31,6 +34,9 @@ bool Chain::prepare(double fs, int channels) {
     if (channels < 1 || channels > kMaxChannels) return false;
     if (!dc_.prepare(fs, channels) || !cr_.prepare(fs, channels) || !ad_.prepare(fs, channels)) return false;
     nch_ = channels;
+#ifdef VC_DEV
+    std::printf("DCLAT %d\n", dc_.latency());
+#endif
     dlen_ = dc_.latency() + cr_.latency() + ad_.latency();
     delay_.assign(static_cast<size_t>(dlen_ + 1) * channels, 0.f);
     dpos_ = 0;

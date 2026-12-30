@@ -16,6 +16,7 @@
 #include "ar.h"
 #include "lsar.h"
 #include "worker.h"
+#include "evidence.h"
 #include <vector>
 #include <cstdint>
 
@@ -74,8 +75,6 @@ public:
     float ampK         = 3.0f;   // … and the burst must exceed 3 × the local RMS
     float comboK       = 1.15f;  // second detector (forward AND backward): threshold × comboK (1.3 before 1.11)
     float extendK      = 0.0f;   // tail extension: threshold = extendK × k (0 = off)
-    float crackleCap   = 0.06f;  // maximum amplitude removed by the decrackler (−24 dBFS)
-    float softBeta     = 2.0f;   // soft repair: margin over the interpolation error
     float strongOnset  = 4.0f;   // sharp onset (+6 dB): long events are protected
     float pitchRhoMin  = 0.35f;  // minimum periodicity for protection
     float repRho       = 0.7f;    // minimum waveform similarity (1 period)
@@ -127,7 +126,7 @@ public:
     float emPadPostMs  = 0.25f;   // the original where there is no click)
 
 private:
-    struct Gap { int s, e; bool hf = false; float z = 1e9f; float tw = 0.f; };  // hf: repair the treble only (> 3 kHz); z: score / k; tw: twinCorr
+    struct Gap { int s, e; bool hf = false; float z = 1e9f; float tw = 0.f; bool ok = true; };  // hf: repair the treble only (> 3 kHz); z: score / k; tw: twinCorr
     struct Biquad2 {
         float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
         inline float tick(float x) { const float y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; }
@@ -181,7 +180,6 @@ private:
     int latency_ = 0;
     int maxGaps_ = 48;
     int mergeDist_ = 24;  // two gaps closer than this are merged
-    bool softRepair_ = false;
     float extentRel_ = 0.05f;  // threshold relative to the peak to locate start and end
     std::vector<float> keep_;  // original samples of a gap (soft repair)
     std::vector<double> emLam_;  // reweighted repair: weight of each sample
@@ -215,6 +213,29 @@ private:
     int lmaxCur_ = 96;
     float sig_ = 0.f, sigF_ = 0.f, sigB_ = 0.f, kCur_ = 7.f, repRhoCur_ = 0.9f;
     int protCur_ = 1;
+    // Maximum protection: found like at normal protection, but repaired only
+    // when Evidence is certain that it is a defect of the disc.
+    bool strict_ = false;
+    Evidence evid_;
+    std::vector<float> past_;    // recording before raw_[0], then raw_ (for the evidence)
+    int pastLen_ = 0;
+    std::vector<unsigned char> sure_;
+    // Second opinion (original work): the detector searches lower than the chosen
+    // sensitivity; each event is then judged on what surrounds it by a very small
+    // network (kQuick measurements, one hidden layer: a few microseconds).
+    static constexpr int kQuick = 15;
+    bool  second_ = false;
+    float quickMin_ = 0.f;
+    float kAsked_ = 7.f;         // threshold of the chosen sensitivity
+    void quickLook(const Gap& g, float* f) const;
+    bool plausible(const Gap& g) const;
+#ifdef VC_DEV
+public:
+    int devId_ = 0; long devPos_ = 0;
+private:
+#endif
+    void onlyTheDefect(int gs, int L, const double* cc, int order, const DeclickChannel* other);
+    bool certain(const Gap& g, const DeclickChannel* other, float margin);
     bool crackle_ = false;
     bool d1Ready_ = false;
     std::vector<float> d1_, repL_, repR_, bandAbs_, bandBg_;

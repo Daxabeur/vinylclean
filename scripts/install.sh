@@ -28,6 +28,7 @@ if [ "$TESTS" = 1 ]; then
 echo "=== 3/4  Automatic tests (long) ==="
 ./build/vc-tests --quick
 ./build/vc-tests-crackle --quick
+./build/vc-tests-strict --quick
 ./build/vc-tests-loudness
 ./build/vc-tests-rec
 ./build/vc-tests-riaa

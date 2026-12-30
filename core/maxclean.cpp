@@ -16,11 +16,17 @@
 #include "../tools/offline.h"
 #include "ar.h"
 #include "lsar.h"
+#include "nndetect.h"
+#include "evidence.h"
 #include "vc_util.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <thread>
+#ifdef VC_DEV
+#include <cstdio>
+#include <cstdlib>
+#endif
 
 namespace vc {
 
@@ -46,7 +52,19 @@ struct Tune {
     double onHuge  = 30;      // … unless the detection is that strong
     double onMs    = 5;
     double seedK   = 4;       // real-time detections kept if at least this suspicious
+    bool   strict  = false;   // maximum protection
     double scale   = 1;       // threshold scale of the chosen sensitivity
+    // Neural detector (above 40 kHz; tuned on bench/).
+    bool   nn       = true;
+    int    nnPasses = 2;
+    double on       = 1.39;   // log-odds above which a sample is suspect (probability 0.8)
+    double ext      = -0.41;  // … extension of a detection (0.4)
+    double evid     = 0.5;    // weight of the second opinion on the event (Evidence)
+    double event    = 2.0;    // peak log-odds + weight × opinion needed
+    double agree    = 1.6;    // … less when the real-time detector agrees
+    double nuV      = 0.5;    // confidence in the predicted strength
+    double betaN    = 2.0;    // fidelity to the recording
+    int    emN      = 2;      // iterations after the first estimate
 };
 
 // One channel. y: recording; s: estimate of the music; flag: suspect samples.
@@ -54,6 +72,8 @@ struct Channel {
     std::vector<float> y;
     std::vector<float> s;
     std::vector<unsigned char> seed, flag;
+    const Channel* other = nullptr;
+    std::vector<float> var;   // expected power of the disturbance (neural detector)
     size_t n = 0;
 };
 
@@ -67,7 +87,7 @@ struct Worker {
     std::vector<double> e, d, sig, post;
     std::vector<float> ctx, ctxY;
     std::vector<double> lam;
-    std::vector<float> prior, abs_;
+    std::vector<float> prior, abs_, cfr, cff, ef, gv;
     LsarInterpolator lsar;
     int maxLen;
     const std::atomic<bool>* cancel = nullptr;
@@ -82,6 +102,7 @@ struct Worker {
         maxLen = maxLen_;
         r.assign(p + 1, 0.0); a.assign(p, 0.0); tmp.assign(p, 0.0);
         for (auto& v : c) v.assign(p + 1, 0.0);
+        evid.prepare(fs);
         lsar.prepare(maxLen + 4 * p, p);
         lam.assign(maxLen + 4 * p, 0.0);
         prior.assign(lam.size(), 0.f);
@@ -171,6 +192,87 @@ struct Worker {
                 const double z = (t_ >= 0 && t_ < n) ? double(ch.y[t_]) - ch.s[t_] + g[size_t(i + loc + p)] : 0.0;
                 const double v = std::fabs(z) / sl;
                 if (first || v < d[i]) { d[i] = v; sig[i] = sl; }
+            }
+        }
+    }
+
+    // Leave-one-out interpolation error of the recording over [b0, b1), signed,
+    // in units of its robust local level (sl), neighbours from the estimate.
+    // fwd (optional): plain prediction error of the recording itself.
+    void loo(const Channel& ch, const std::vector<double>& cf, long b0, long b1, float* zOut, float* slOut, float* q90) {
+        const long n = long(ch.n);
+        const int Lb = int(b1 - b0);
+        const long e0 = b0 - loc, e1 = b1 + loc;   // g over [e0, e1)
+        const int M = int(e1 - e0);
+        ctx.resize(size_t(M + 2 * p));
+        for (size_t i = 0; i < ctx.size(); ++i) { const long q = e0 - p + long(i); ctx[i] = (q >= 0 && q < n) ? ch.s[size_t(q)] : 0.f; }
+        cfr.resize(size_t(p + 1)); cff.resize(size_t(p + 1));
+        double R0 = 0;
+        for (int k = 0; k <= p; ++k) { cfr[size_t(p - k)] = float(cf[size_t(k)]); cff[size_t(k)] = float(cf[size_t(k)]); R0 += cf[size_t(k)] * cf[size_t(k)]; }
+        ef.resize(size_t(M + p));
+        for (int i = 0; i < M + p; ++i) ef[size_t(i)] = dot(cfr.data(), ctx.data() + i, p + 1);
+        gv.resize(size_t(M));
+        const float inv = float(1.0 / R0);
+        for (int i = 0; i < M; ++i) gv[size_t(i)] = dot(cff.data(), ef.data() + i, p + 1) * inv;
+        const int step = std::max(16, loc / 2);
+        for (int s0 = 0; s0 < Lb; s0 += step) {
+            const int c0 = loc + s0 + step / 2, w0 = std::max(0, c0 - loc), w1 = std::min(M, c0 + loc);
+            abs_.resize(size_t(w1 - w0));
+            for (int i = w0; i < w1; ++i) abs_[size_t(i - w0)] = std::fabs(gv[size_t(i)]);
+            const size_t h = abs_.size() / 2;
+            std::nth_element(abs_.begin(), abs_.begin() + long(h), abs_.end());
+            const float sl = std::max(1.4826f * abs_[h], 2e-6f);
+            float q9 = 0;
+            if (q90) { const size_t a9 = size_t(0.95 * double(abs_.size())); std::nth_element(abs_.begin(), abs_.begin() + long(a9), abs_.end()); q9 = abs_[a9] / sl; }
+            for (int i = s0; i < std::min(Lb, s0 + step); ++i) {
+                const long t_ = b0 + i;
+                const float d_ = (t_ >= 0 && t_ < n) ? ch.y[size_t(t_)] - ch.s[size_t(t_)] + gv[size_t(i + loc)] : 0.f;
+                zOut[i] = d_ / sl;
+                if (slOut) slOut[i] = sl;
+                if (q90) q90[i] = q9;
+            }
+        }
+    }
+
+    static float squash(float v) { return std::asinh(v); }
+
+    // Inputs of the neural detector for [f0, f1). feat: kFeat arrays.
+    void features(const Channel& ch, long f0, long f1, std::vector<float>* feat, std::vector<float>& level) {
+        const long n = long(ch.n);
+        const size_t N = size_t(f1 - f0);
+        for (int k = 0; k < NnDetector::kFeat; ++k) feat[k].assign(N, 0.f);
+        level.assign(N, 1.f);
+        for (long b0 = f0; b0 < f1; b0 += B) {
+            if (tick) tick();
+            if (cancel && cancel->load()) return;
+            const long b1 = std::min<long>(b0 + B, f1);
+            if (b1 <= 0 || b0 >= n) continue;
+            const size_t o = size_t(b0 - f0);
+            const int Lb = int(b1 - b0);
+            if (!model(ch, b0 - C / 2, b1 + C / 2, c[0])) continue;
+            loo(ch, c[0], b0, b1, &feat[0][o], &level[o], &feat[7][o]);
+            if (model(ch, b0 - C, b0 + B / 4, c[1])) loo(ch, c[1], b0, b1, &feat[1][o], nullptr, nullptr);
+            else std::copy_n(&feat[0][o], Lb, &feat[1][o]);
+            if (model(ch, b1 - B / 4, b1 + C, c[2])) loo(ch, c[2], b0, b1, &feat[2][o], nullptr, nullptr);
+            else std::copy_n(&feat[0][o], Lb, &feat[2][o]);
+            // Prediction errors of the recording, forward and backward.
+            double R0 = 0;
+            for (int k = 0; k <= p; ++k) { cfr[size_t(p - k)] = float(c[0][size_t(k)]); cff[size_t(k)] = float(c[0][size_t(k)]); R0 += c[0][size_t(k)] * c[0][size_t(k)]; }
+            const float g = float(1.0 / std::sqrt(R0));   // σe = σ(interpolation) × √R0
+            ctxY.resize(size_t(Lb + 2 * p));
+            for (size_t i = 0; i < ctxY.size(); ++i) { const long q = b0 - p + long(i); ctxY[i] = (q >= 0 && q < n) ? ch.y[size_t(q)] : 0.f; }
+            for (int i = 0; i < Lb; ++i) {
+                const size_t q = o + size_t(i);
+                const long t_ = b0 + i;
+                const float sl = level[q];
+                feat[3][q] = squash(dot(cfr.data(), &ctxY[size_t(i)], p + 1) * g / sl);
+                feat[4][q] = squash(dot(cff.data(), &ctxY[size_t(i + p)], p + 1) * g / sl);
+                feat[5][q] = (t_ >= 0 && t_ < n) ? squash((ch.y[size_t(t_)] - ch.s[size_t(t_)]) / sl) : 0.f;
+                const auto yv = [&](long u) { return (u >= 0 && u < n) ? ch.y[size_t(u)] : 0.f; };
+                feat[6][q] = squash((yv(t_ + 1) - 2 * yv(t_) + yv(t_ - 1)) / sl);
+                feat[7][q] = std::log(feat[7][q] + 1.f);
+                feat[8][q] = 0.25f * std::log(sl / 1e-4f);
+                for (int k = 0; k < 3; ++k) feat[k][q] = squash(feat[k][q]);
             }
         }
     }
@@ -306,7 +408,7 @@ struct Worker {
     void repair(Channel& ch, long b0, long b1) {
         const long n = long(ch.n);
         long i = b0;
-        const int pad = std::max(1, roundi(t.padMs * 1e-3 * fs));
+        const int pad = t.strict ? 0 : std::max(1, roundi(t.padMs * 1e-3 * fs));
         while (i < b1) {
             if (!ch.flag[size_t(i)]) { ++i; continue; }
             // A cluster: flagged samples closer than p/2 are solved together.
@@ -337,6 +439,53 @@ struct Worker {
             for (int j = 0; j < L; ++j) { prior[j] = ch.y[g0 + j]; lam[j] = flagged(g0 + j) ? 0.0 : 1e9; }
             if (!lsar.solveWeighted(ch.s.data(), int(g0), L, c[0].data(), p, prior.data(), lam.data())) continue;
             lsar.inverseDiag(L, p, post.data());
+            if (t.strict) {
+                // Keeps only the samples whose correction clearly exceeds what the
+                // interpolation does not know (its standard deviation: post).
+                const size_t at = abs_.size() * 95 / 100;
+                std::nth_element(abs_.begin(), abs_.begin() + long(at), abs_.end());
+                const double sq = std::max(se, 0.6 * double(abs_[at]));
+                double top = 0;
+                for (int j = 0; j < L; ++j) top = std::max(top, std::fabs(double(ch.y[size_t(g0 + j)]) - ch.s[size_t(g0 + j)]));
+                // … and only where the recording itself is strange (two-sided error).
+                const int reach = roundi(1.2e-4 * fs), M = L + 2 * reach;
+                std::vector<double> e1(size_t(M + p), 0.0);
+                std::vector<char> strange(size_t(L), 0);
+                auto yv = [&](long q) { return q >= 0 && q < n ? double(ch.y[size_t(q)]) : 0.0; };
+                double R0 = 0;
+                for (int k = 0; k <= p; ++k) R0 += c[0][size_t(k)] * c[0][size_t(k)];
+                for (int j = 0; j < M + p; ++j) for (int k = 0; k <= p; ++k) e1[size_t(j)] += c[0][size_t(k)] * yv(g0 - reach + j - k);
+                for (int j = 0; j < M; ++j) {
+                    double v = 0;
+                    for (int k = 0; k <= p; ++k) v += c[0][size_t(k)] * e1[size_t(j + k)];
+                    if (std::fabs(v) > 3 * sq * std::sqrt(R0)) for (int q = std::max(0, j - 2 * reach); q <= std::min(L - 1, j); ++q) strange[size_t(q)] = 1;
+                }
+                for (int j = 0; j < L; ++j) {
+                    if (!strange[size_t(j)]) { ch.flag[size_t(g0 + j)] = 0; continue; }
+                    const double c_ = std::fabs(double(ch.y[size_t(g0 + j)]) - ch.s[size_t(g0 + j)]);
+                    if (!(c_ > 3 * sq * std::sqrt(std::max(post[size_t(j)], 0.0)) && c_ > 0.04 * top)) ch.flag[size_t(g0 + j)] = 0;
+                }
+                onlyCertain(ch, g0, g1, 0.5f);
+            }
+            if (t.nn) {
+                // The neural detector gives the expected power of the disturbance.
+                for (int it = 0; it < 1 + t.emN; ++it) {
+                    for (int j = 0; j < L; ++j) {
+                        if (!flagged(g0 + j)) { lam[j] = 1e9; continue; }
+                        double v = 0;
+                        for (long q = std::max<long>(0, g0 + j - pad); q <= std::min<long>(n - 1, g0 + j + pad); ++q) v = std::max(v, double(ch.var[size_t(q)]));
+                        if (it > 0) {
+                            const double r_ = double(ch.y[g0 + j]) - ch.s[g0 + j];
+                            v = (t.nuV * v + r_ * r_ + se2 * post[j]) / (t.nuV + 1.0);
+                        }
+                        lam[j] = t.betaN * se2 / std::max(v, 1e-3 * se2);
+                    }
+                    if (!lsar.solveWeighted(ch.s.data(), int(g0), L, c[0].data(), p, prior.data(), lam.data())) break;
+                    if (it < t.emN) lsar.inverseDiag(L, p, post.data());
+                }
+                for (int j = 0; j < L; ++j) if (!flagged(g0 + j)) ch.s[size_t(g0 + j)] = ch.y[size_t(g0 + j)];   // exactly
+                continue;
+            }
             for (int it = 0; it < t.em; ++it) {
                 for (int j = 0; j < L; ++j) {
                     if (!flagged(g0 + j)) { lam[j] = 1e9; continue; }
@@ -351,6 +500,83 @@ struct Worker {
         }
     }
 
+    // Neural detection over [from, to) of every channel (reads the estimates only).
+    NnDetector net;
+    Evidence evid;
+    std::vector<float> feat[2][NnDetector::kFeat], level[2], logit, logv;
+    void detectNn(std::vector<Channel>& chs, long from, long to) {
+        const int nch = int(chs.size());
+        const int M = NnDetector::margin();
+        const long f0 = from - M, f1 = to + M;
+        for (int c_ = 0; c_ < nch; ++c_) features(chs[size_t(c_)], f0, f1, feat[c_], level[c_]);
+        if (cancel && cancel->load()) return;
+        const int N = int(f1 - f0);
+        logit.assign(size_t(N), 0.f);
+        logv.assign(size_t(N), 0.f);
+        for (int c_ = 0; c_ < nch; ++c_) {
+            Channel& ch = chs[size_t(c_)];
+            const float *own[NnDetector::kFeat], *oth[NnDetector::kFeat];
+            for (int k = 0; k < NnDetector::kFeat; ++k) { own[k] = feat[c_][k].data(); oth[k] = feat[nch == 2 ? 1 - c_ : c_][k].data(); }
+            net.run(own, oth, N, logit.data(), logv.data());
+            const float on = float(t.on), ext = float(t.ext);
+            const int L = int(to - from);
+            const float* z = logit.data() + M;
+            for (int i = 0; i < L; ++i) ch.flag[size_t(from + i)] = 0;
+            for (int i = 0; i < L; ++i) {
+                const float sl = level[c_][size_t(i + M)];
+                ch.var[size_t(from + i)] = std::exp(std::clamp(logv[size_t(i + M)], -5.f, 20.f)) * sl * sl;
+            }
+            for (int i = 0; i < L; ++i) {
+                // (easier when the real-time detector found it too)
+                const float agreed = !ch.seed.empty() && ch.seed[size_t(from + i)] ? float(t.agree) : 0.f;
+                if (!(z[i] > on - agreed)) continue;
+                int lo = i, hi = i;
+                while (lo > 0 && z[lo - 1] > ext) --lo;
+                while (hi + 1 < L && z[hi + 1] > ext) ++hi;
+                if (hi - lo + 1 > maxLen) { lo = std::max(lo, i - maxLen / 2); hi = std::min(hi, i + maxLen / 2); }
+                if (t.evid > 0) {
+                    // Second opinion on the whole event (what surrounds it).
+                    float top = -99.f, f[Evidence::kFeat];
+                    for (int j = lo; j <= hi; ++j) top = std::max(top, z[j]);
+                    const long a = std::max<long>(0, from + lo - evid.left()), b = std::min<long>(long(ch.n), from + hi + 1 + evid.right());
+                    float ev = -3.f;
+                    const float* own_ = &ch.y[size_t(a)], *oth_ = ch.other ? &ch.other->y[size_t(a)] : nullptr;
+                    const int n_ = int(b - a), s_ = std::max(0, int(from + lo - a) - 2), e_ = std::min(n_, int(from + hi + 1 - a) + 4);
+                    if (evid.measure(own_, oth_, n_, s_, e_, f)) { evid.comesBack(own_, oth_, n_, e_, f); ev = std::clamp(evid.raw(f), -6.f, 6.f); }
+                    if (top + t.evid * ev < t.event - agreed) { i = hi; continue; }
+                }
+                for (int j = lo; j <= hi; ++j) ch.flag[size_t(from + j)] = 1;
+                i = hi;
+            }
+        }
+    }
+
+    // Maximum protection: certainly a defect? [i, j): samples of the recording.
+    bool certain(const Channel& ch, long i, long j, float margin) {
+        const long a = std::max<long>(0, i - evid.left()), b = std::min<long>(long(ch.n), j + evid.right());
+        return evid.isDefect(&ch.y[size_t(a)], ch.other ? &ch.other->y[size_t(a)] : nullptr, int(b - a), int(i - a), int(j - a), margin);
+    }
+    // Drops the detections of [from, to) that are not certain. gap: samples between
+    // two detections taken as one event.
+    void onlyCertain(Channel& ch, long from, long to, float margin) {
+        const int hole = roundi(0.25e-3 * fs), pre = roundi(4e-5 * fs), post_ = roundi(8e-5 * fs);
+        for (long i = from; i < to; ++i) {
+            if (!ch.flag[size_t(i)]) continue;
+            long last = i;
+            for (long j = i; j < to && j - last <= hole; ++j) if (ch.flag[size_t(j)]) last = j;
+            if (!certain(ch, std::max<long>(0, i - pre), std::min<long>(long(ch.n), last + 1 + post_), margin)) std::fill(ch.flag.begin() + i, ch.flag.begin() + last + 1, 0);
+            i = last;
+        }
+    }
+
+    void repairRange(Channel& ch, long from, long to) {
+        for (long b0 = from; b0 < to; b0 += B) {
+            if (tick) tick();
+            if (cancel && cancel->load()) return;
+            repair(ch, b0, std::min<long>(b0 + B, to));
+        }
+    }
+
     void channelRange(Channel& ch, long from, long to, int pass) {
         const double k = t.scale * (t.passes > 1 ? t.k0 + (t.k1 - t.k0) * pass / (t.passes - 1) : t.k0);
         for (long b0 = from; b0 < to; b0 += B) {
@@ -362,6 +588,57 @@ struct Worker {
         }
     }
 };
+
+#ifdef VC_DEV
+// Training tools: writes the inputs of the neural detector to the file VC_DUMP.
+bool dumpInputs(const std::vector<Channel>& C, const Tune& t, double fs, int maxLen, int pass) {
+    const char* f = std::getenv("VC_DUMP");
+    const char* k = std::getenv("VC_DUMP_PASS");
+    if (!f || pass != (k ? std::atoi(k) : 0)) return false;
+    constexpr int F = NnDetector::kFeat;
+    FILE* g = std::fopen(f, "wb");
+    if (!g) return true;
+    Worker w;
+    w.t = t;
+    w.prepare(fs, maxLen);
+    std::vector<std::vector<float>> fe(C.size() * F), lv(C.size());
+    for (size_t c = 0; c < C.size(); ++c) w.features(C[c], 0, long(C[c].n), &fe[c * F], lv[c]);
+    for (size_t i = 0; i < C[0].n; ++i)
+        for (size_t c = 0; c < C.size(); ++c) {
+            for (int j = 0; j < F; ++j) std::fwrite(&fe[c * F + size_t(j)][i], 4, 1, g);
+            std::fwrite(&lv[c][i], 4, 1, g);
+        }
+    std::fclose(g);
+    return true;
+}
+#endif
+
+// Zero-phase low-pass + decimation by q (windowed sinc).
+void decimate(const std::vector<float>& x, int q, std::vector<float>& y) {
+    const int H = 32 * q;
+    std::vector<float> h(size_t(2 * H + 1));
+    double sum = 0;
+    for (int i = -H; i <= H; ++i) {
+        const double u = 0.92 * i / q, w = 0.5 + 0.5 * std::cos(3.14159265358979 * i / (H + 1));
+        const double v = (i ? std::sin(3.14159265358979 * u) / (3.14159265358979 * u) : 1.0) * w;
+        h[size_t(i + H)] = float(v);
+        sum += v;
+    }
+    for (auto& v : h) v = float(v / sum);
+    const long n = long(x.size());
+    y.assign(size_t((n + q - 1) / q), 0.f);
+    std::vector<float> edge(h.size());
+    for (long j = 0; j < long(y.size()); ++j) {
+        const long a = j * q - H;
+        const float* p = nullptr;
+        if (a >= 0 && a + 2 * H < n) p = &x[size_t(a)];
+        else {
+            for (int k = 0; k <= 2 * H; ++k) edge[size_t(k)] = (a + k >= 0 && a + k < n) ? x[size_t(a + k)] : 0.f;
+            p = edge.data();
+        }
+        y[size_t(j)] = dot(h.data(), p, 2 * H + 1);
+    }
+}
 
 } // namespace
 
@@ -380,9 +657,13 @@ bool maxClean(std::vector<float>& x, int nch, double fs, const ChainParams& prm,
         // Same scale of thresholds as the real-time sensitivities (3 = 1.0).
         t.scale = di > 0.f ? declickThreshold(di) / declickThreshold(declickIntensityForSens(3))
                            : decrackleThreshold(ci) / decrackleThreshold(decrackleIntensityForSens(3));
+        t.nn = fs > 40000;
+        const double shift = std::log(t.scale);   // a lower sensitivity must be surer
+        t.on += 1.5 * shift;
+        t.event += 3.0 * shift;
         const int prot = std::clamp(prm.declick.protect, 0, 2);
-        if (prot == 0 || !prm.declick.pitchProtect) t.rep = t.onR = 0;
-        if (prot == 2) t.scale *= 1.3;
+        if (prot == 0 || !prm.declick.pitchProtect) { t.rep = t.onR = 0; t.evid = 0; t.on -= 1.4; }
+        if (prot == 2) { t.scale *= 1.3; t.strict = true; }
         std::vector<Channel> C(nch);
         {
             // 1. Real-time chain: first set of detections, with its protections.
@@ -399,6 +680,7 @@ bool maxClean(std::vector<float>& x, int nch, double fs, const ChainParams& prm,
             for (int c = 0; c < nch; ++c) {
                 Channel& h = C[c];
                 h.n = frames;
+                h.other = nch == 2 ? &C[1 - c] : nullptr;
                 h.s.resize(frames);
                 h.y.resize(frames);
                 h.seed.assign(frames, 0);
@@ -422,34 +704,77 @@ bool maxClean(std::vector<float>& x, int nch, double fs, const ChainParams& prm,
         const int nth = std::max(1, threads > 0 ? threads : int(std::thread::hardware_concurrency()));
         const size_t chunk = size_t(4 * fs);
         const size_t nChunks = (frames + chunk - 1) / chunk;
-        const double total = double(t.passes) * double(nChunks) * nch;
-        std::atomic<size_t> done{0};
-        for (int pass = 0; pass < t.passes && !stopped(); ++pass) {
-            for (int par = 0; par < 2 && !stopped(); ++par) {
-                std::atomic<size_t> next{0};
-                const size_t jobs = ((nChunks + 1 - par) / 2) * nch;
-                auto job = [&](bool report) {
-                    DenormalGuard noDenormals;
-                    Worker w;
-                    w.t = t;
-                    w.cancel = cancel;
-                    w.prepare(fs, maxLen);
-                    if (report && progress) w.tick = [&] { progress(0.02 + 0.98 * double(done.load()) / total); };
-                    for (;;) {
-                        const size_t i = next.fetch_add(1);
-                        if (i >= jobs || stopped()) break;
-                        const size_t ci_ = 2 * (i / nch) + par;
-                        w.channelRange(C[i % nch], long(ci_ * chunk), long(std::min(frames, (ci_ + 1) * chunk)), pass);
-                        const size_t n_ = done.fetch_add(1) + 1;
-                        if (report && progress) progress(0.02 + 0.98 * double(n_) / total);
-                    }
-                };
-                std::vector<std::thread> pool;
-                for (int i = 1; i < nth; ++i) pool.emplace_back(job, false);
-                job(true);
-                for (auto& th : pool) th.join();
-                if (progress && !stopped()) progress(0.02 + 0.98 * double(done.load()) / total);
+        const auto run = [&](size_t jobs, double rate, const std::function<void(Worker&, size_t)>& fn, double p0, double p1) {
+            std::atomic<size_t> next{0}, done{0};
+            auto job = [&](bool report) {
+                DenormalGuard noDenormals;
+                Worker w;
+                w.t = t;
+                w.cancel = cancel;
+                w.prepare(rate, std::max(32, roundi(maxLen * rate / fs)));
+                const auto say = [&] { progress(p0 + (p1 - p0) * double(done.load()) / double(std::max<size_t>(jobs, 1))); };
+                if (report && progress) w.tick = say;
+                for (;;) {
+                    const size_t i = next.fetch_add(1);
+                    if (i >= jobs || stopped()) break;
+                    fn(w, i);
+                    done.fetch_add(1);
+                    if (report && progress) say();
+                }
+            };
+            std::vector<std::thread> pool;
+            for (int i = 1; i < nth; ++i) pool.emplace_back(job, false);
+            job(true);
+            for (auto& th : pool) th.join();
+        };
+        const auto range = [&](size_t i) { return std::pair<long, long>(long(i * chunk), long(std::min(frames, (i + 1) * chunk))); };
+        if (t.nn) {
+            // The detector works at 44.1 or 48 kHz: a faster recording is decimated
+            // for the detection only (nothing audible above), repaired at full rate.
+            const int q = std::max(1, roundi(fs / 48000.0));
+            const double fsD = fs / q;
+            std::vector<Channel> low(q > 1 ? size_t(nch) : 0);
+            for (int c = 0; q > 1 && c < nch; ++c) {
+                Channel& h = low[size_t(c)];
+                decimate(C[size_t(c)].y, q, h.y);
+                h.n = h.y.size();
+                h.other = nch == 2 ? &low[size_t(1 - c)] : nullptr;
+                h.flag.assign(h.n, 0);
+                h.var.assign(h.n, 0.f);
+                h.seed.assign(h.n, 0);
+                for (size_t i = 0; i < frames; ++i) if (C[size_t(c)].seed[i]) h.seed[i / size_t(q)] = 1;
             }
+            for (auto& h : C) h.var.assign(frames, 0.f);
+            const size_t nD = q > 1 ? low[0].n : frames, chunkD = size_t(4 * fsD), jobsD = (nD + chunkD - 1) / chunkD;
+            for (int pass = 0; pass < t.nnPasses && !stopped(); ++pass) {
+                const double u0 = 0.02 + 0.98 * pass / t.nnPasses, u1 = 0.02 + 0.98 * (pass + 1) / t.nnPasses;
+                for (int c = 0; q > 1 && c < nch; ++c) decimate(C[size_t(c)].s, q, low[size_t(c)].s);
+                std::vector<Channel>& D = q > 1 ? low : C;
+#ifdef VC_DEV
+                if (dumpInputs(D, t, fsD, maxLen, pass)) return false;
+#endif
+                run(jobsD, fsD, [&](Worker& w, size_t i) { w.detectNn(D, long(i * chunkD), long(std::min(nD, (i + 1) * chunkD))); }, u0, u0 + 0.6 * (u1 - u0));
+                if (stopped()) return false;
+                for (int c = 0; q > 1 && c < nch; ++c) {
+                    Channel& h = C[size_t(c)];
+                    const Channel& l = low[size_t(c)];
+                    std::fill(h.flag.begin(), h.flag.end(), 0);
+                    std::fill(h.var.begin(), h.var.end(), 0.f);
+                    for (size_t i = 0; i < l.n; ++i) if (l.flag[i])
+                        for (long j = long(i) * q - (q - 1); j <= long(i) * q + q - 1; ++j) if (j >= 0 && j < long(frames)) { h.flag[size_t(j)] = 1; h.var[size_t(j)] = std::max(h.var[size_t(j)], l.var[i]); }
+                }
+                if (t.strict && pass == t.nnPasses - 1)
+                    run(nChunks * nch, fs, [&](Worker& w, size_t i) { const auto r = range(i / nch); w.onlyCertain(C[i % nch], r.first, r.second, 0.f); }, u0 + 0.6 * (u1 - u0), u0 + 0.6 * (u1 - u0));
+                for (auto& h : C) for (size_t i = 0; i < frames; ++i) if (!h.flag[i]) h.s[i] = h.y[i];
+                for (int par = 0; par < 2 && !stopped(); ++par)
+                    run(((nChunks + 1 - par) / 2) * nch, fs, [&](Worker& w, size_t i) { const auto r = range(2 * (i / nch) + par); w.repairRange(C[i % nch], r.first, r.second); },
+                        u0 + (0.6 + 0.2 * par) * (u1 - u0), u0 + (0.8 + 0.2 * par) * (u1 - u0));
+            }
+        } else {
+            for (int pass = 0; pass < t.passes && !stopped(); ++pass)
+                for (int par = 0; par < 2 && !stopped(); ++par)
+                    run(((nChunks + 1 - par) / 2) * nch, fs, [&](Worker& w, size_t i) { const auto r = range(2 * (i / nch) + par); w.channelRange(C[i % nch], r.first, r.second, pass); },
+                        0.02 + 0.98 * (2 * pass + par) / (2.0 * t.passes), 0.02 + 0.98 * (2 * pass + par + 1) / (2.0 * t.passes));
         }
         if (stopped()) return false;
         x.assign(samples, 0.f);

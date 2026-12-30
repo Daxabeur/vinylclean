@@ -209,7 +209,7 @@ manuel ; le choix est mémorisé.
 |---|---|
 | **Aucune** | Répare aussi sur les frappes de batterie et les notes ; sur une attaque franche, seuls les aigus (> 3 kHz) sont adoucis. Un son de synthé parfaitement périodique reste protégé. Enlève le plus de gros clics. |
 | **Normale** (défaut) | Relève le seuil sur les attaques et protège les sons périodiques. |
-| **Maximale** | Ne touche jamais une attaque. Peut laisser passer un clic caché *dans* une frappe de batterie. |
+| **Maximale** | Ne répare que ce qui est **sûrement** un défaut du disque. En cas de doute, rien n'est touché : le reste du son passe identique au bit près, donc beaucoup de clics et la plupart des craquements restent. |
 
 ### Paramètres avancés
 
@@ -559,8 +559,8 @@ millisecondes de latence en plus ; la dérive mesurée s'affiche dans « Carte s
 actuels sont utilisés (sensibilité, protection, préampli phono, anti-distorsion ; le fichier est traité comme une face depuis
 son début). À la fin, écoute **Original / Nettoyé** au même endroit, puis **Télécharger**. Une face de 20 minutes prend environ
 une minute en qualité normale. Tout reste sur ton ordinateur.
-- **Qualité maximale** : choisis-la avant **Nettoyer**. Plusieurs passes sur tout le fichier, modèles d'ordre 240,
-  analyse de ce qui précède et de ce qui suit chaque instant. Barre de progression, temps restant, **Annuler**. Compte
+- **Qualité maximale** : choisis-la avant **Nettoyer**. Plusieurs passes sur tout le fichier, modèles d'ordre 240, un
+  petit détecteur neuronal, analyse de ce qui précède et de ce qui suit chaque instant. Barre de progression, temps restant, **Annuler**. Compte
   à peu près la durée du morceau sur un PC courant (moins avec plusieurs cœurs). Il faut de la mémoire pour les longs
   fichiers à 96 kHz (plusieurs Go). La « longueur max d'un clic » et la sensibilité sont respectées ; les réglages
   « réparation fine » et « canaux liés » ne concernent que la qualité normale.
@@ -597,18 +597,21 @@ joints tout seuls (`.github/workflows/`).
 de disques) et mesure le résultat. « Enlevé » = le clic n'est plus audible selon un modèle simple de masquage.
 Sensibilité 3, 48 kHz, musiques de réglage :
 
-| | 1.15.0 | 1.16.0 temps réel | 1.16.0 Qualité maximale |
-|---|---|---|---|
-| Clics audibles enlevés | 33,6 % | 40,4 % | 58,2 % |
-| Craquement réduit de | 4,4 dB | 5,2 dB | 7,8 dB |
-| Endroits pires que l'entrée, par minute | 7,0 | 6,8 | 6,3 |
-| Fausses détections sur musique propre, par minute | 8,4 | 6,6 | 8,9 |
+| | 1.16.0 temps réel | 1.17.0 temps réel | 1.16.0 Qualité max | 1.17.0 Qualité max |
+|---|---|---|---|---|
+| Clics audibles enlevés | 40,4 % | 44,7 % | 58,2 % | 68,7 % |
+| Craquement réduit de | 5,2 dB | 5,9 dB | 8,2 dB | 10,2 dB |
+| Endroits pires que l'entrée, par minute | 6,8 | 6,1 | 5,9 | 6,8 |
+| Fausses détections sur musique propre, par minute | 6,6 | 4,2 | 7,5 | 4,7 |
+| *Musiques mises de côté :* clics enlevés | 40,2 % | 45,5 % | 49,5 % | 58,1 % |
+| *Musiques mises de côté :* craquement réduit de | 4,9 dB | 5,2 dB | 6,0 dB | 7,2 dB |
 
-Sur des musiques mises de côté (13 morceaux dont 5 réels, 44,1 / 48 / 96 kHz), les gains sont plus faibles : voir
-`bench/README.md`.
+**Protection maximale** : sur 82 minutes de musique libre jamais utilisée pour régler, aucun échantillon de la musique
+propre n'est modifié (sensibilité 5). Le prix : les défauts ajoutés ne sont réduits que de 1,3 dB, contre 5,1 dB en
+1.16.0, qui touchait aussi la musique à environ 45 endroits par minute. Détails : `bench/README.md`.
 
 ```bash
-python3 bench/make_music.py --out /tmp/musique
+python3 bench/make_music.py /tmp/musique
 python3 bench/run.py --bin build/vc-file --music /tmp/musique --lib mes_clics.npz --args "--sens 3"
 ```
 
@@ -640,9 +643,21 @@ du modèle. Seuil dynamique local, test d'isolement, protection des attaques et 
 passes, un troisième détecteur pour les gros clics évidents (par leur taille), puis la **réparation fine**
 (interpolation LSAR repondérée, ordre plus élevé pour les longs clics).
 
-**Dé-crackle** : le même moteur en profil « craquements » : réparations ≤ 0,5 ms avec la réparation fine. En protection
-« Maximale » : réparation douce de type Wiener (on ne retire que la part qui dépasse l'erreur attendue de
-l'interpolation), amplitude plafonnée.
+**Dé-crackle** : le même moteur en profil « craquements » : réparations ≤ 0,5 ms avec la réparation fine.
+
+**Deuxième avis** (depuis la 1.17.0) : les détecteurs cherchent plus bas que la sensibilité choisie, puis un minuscule réseau
+(12 neurones, quelques microsecondes) juge chaque événement sur 15 mesures de ce qui l'entoure : plus de clics trouvés,
+moins de fausses détections, même charge.
+
+**Protection maximale** (depuis la 1.17.0) : chaque réparation doit passer un test de certitude (`core/evidence.*`) :
+l'événement dépasse tout ce qui l'entoure, le son redevient ce qu'il était, il ne revient pas comme les impulsions d'un
+instrument, il n'est pas identique dans les deux canaux, et ce qui reste est de la musique ordinaire. Ensuite, seuls les
+échantillons où la correction dépasse nettement l'incertitude de l'interpolation sont modifiés.
+
+**Qualité maximale** (ordinateur seulement, depuis la 1.17.0) : un petit réseau de neurones convolutif (18 000 poids, quelques
+lignes de C++, aucune bibliothèque) lit les erreurs de trois modèles d'ordre 240 et donne, pour chaque échantillon, la
+probabilité et la force d'un défaut. Il ne fait que détecter : la réparation reste faite par les modèles autorégressifs.
+Son entraînement : `bench/train/`.
 
 **Anti-distorsion** : vitesse du sillon retrouvée par la courbe RIAA inverse exacte ; suréchantillonnage ×2 (filtre
 demi-bande à fenêtre de Kaiser, avec un second filtre qui donne la dérivée exacte, parfaitement alignée) ; termes de
@@ -660,15 +675,16 @@ La page web tourne dans un fil de priorité basse et passe ses réglages à l'au
 Le code (commentaires, messages, options) est en anglais ; la page de réglage est en anglais et en français.
 
 ```
-core/       DSP : ar, lsar, declick, decrackle (+ chaîne), maxclean (qualité maximale), antidist, riaa.h, presets.h
+core/       DSP : ar, lsar, declick, decrackle (+ chaîne), maxclean (qualité maximale), nndetect (son détecteur neuronal),
+            evidence (protection maximale), antidist, riaa.h, presets.h
 tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, autosens.h, drift.h, levels.h, recorder.h,
             usbkey.h, syscheck.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h
 web/        index.html (page de réglage, anglais / français)
 desktop/    version Windows / Linux (vc_desktop.cpp, http_server.*, webview_gtk.h, extra.html, build.sh, packaging/)
 .github/    workflows : tests à chaque envoi (ci.yml), .exe + AppImage joints à chaque release (release.yml)
-tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, test_check.cpp, page_test_server.cpp, synth.h
+tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, test_check.cpp, test_strict.cpp (protection maximale), page_test_server.cpp, synth.h
 scripts/    install.sh, kiosk-install.sh, vc-usb, vc-power et vc-update (assistants), services systemd, options par défaut
-bench/      banc de mesure (musiques, défauts, scores) — Python
+bench/      banc de mesure (musiques, défauts, scores), bench/train (entraînement des détecteurs) — Python
 cmake/      compilation croisée (PC → Pi), facultatif
 ```
 
@@ -677,7 +693,7 @@ cmake/      compilation croisée (PC → Pi), facultatif
 Voir la liste complète dans [README.md](README.md#sources) : Godsill & Rayner (1998), Vaseghi & Rayner (1990),
 Janssen et al. (1986), Özdoğru (2022, 2025), Rund et al. (2021), Rajmic & Klimek (2004), Bello et al. (2005),
 IEC 60098, Löfgren (1938), Baerwald (1941), Stevenson (1966), Corrington (1951), Woodward & Fox (1947),
-Niedźwiecki & Ciołek (2013, 2017 : détection dans les deux sens), ITU-R BS.1770-4, méthode « DR » (Pleasurize Music Foundation), J. O. Smith (rééchantillonnage), Esquef et al. (2002,
+Niedźwiecki & Ciołek (2013, 2017 : détection dans les deux sens), van den Oord et al. (2016) et Bai et al. (2018 : réseau à convolutions dilatées), ITU-R BS.1770-4, méthode « DR » (Pleasurize Music Foundation), J. O. Smith (rééchantillonnage), Esquef et al. (2002,
 prédiction déformée : essayée avec `vc-file --warp`, pas meilleure sur les bancs d'essai, donc désactivée), libFLAC,
 RFC 6455, miniaudio.
 

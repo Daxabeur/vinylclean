@@ -11,15 +11,21 @@
 // the core, musical protection, then LSAR interpolation. The H samples that
 // can no longer change are sent to the output. The latency is therefore fixed.
 #include "declick.h"
+#include "quick_weights.h"
 #include <cstring>
 #include <algorithm>
 #include <cmath>
+#ifdef VC_DEV
+#include <cstdio>
+#include <cstdlib>
+#endif
 
 namespace vc {
 
 namespace {
 constexpr float kSigmaMin  = 3e-6f;   // ≈ −110 dBFS: floor of the standard deviation
 constexpr float kThreshAbs = 2e-5f;   // ≈ −94 dBFS: below this, inaudible
+constexpr float kNearMargin = 1.f;    // evidence asked in addition next to another event
 constexpr double kPi = 3.14159265358979323846;
 }
 
@@ -80,7 +86,6 @@ void DeclickChannel::prepare(double fs, bool crackle) {
     // Crackle profile: two neighboring crackles are not merged (that would
     // re-invent the healthy music between them).
     mergeDist_ = crackle ? 3 : p_;
-    softRepair_ = crackle;
     softMax_ = lmaxMax_ + wPre_ + wPost_ + 8;
     keep_.assign(softMax_, 0.f);
     longGap_ = std::max(8, roundi(12.0 * r));
@@ -112,6 +117,9 @@ void DeclickChannel::prepare(double fs, bool crackle) {
     dE_ = C0_ + H_ + detAfter;
 
     raw_.assign(B_, 0.f);
+    evid_.prepare(fs);
+    pastLen_ = evid_.left();
+    past_.assign(size_t(pastLen_ + B_), 0.f);
     rest_.assign(B_, 0.f);
     scratch_.assign(B_, 0.f);
     restPre_.assign(B_, 0.f);
@@ -178,6 +186,7 @@ void DeclickChannel::prepare(double fs, bool crackle) {
     repR_.assign(tMax_ + 2, 0.f);
     gaps_.clear();
     gaps_.reserve(maxGaps_ * 4);
+    sure_.assign(size_t(maxGaps_ * 4), 0);
     gaps1_.reserve(maxGaps_ * 4);
     rej_.reserve(maxGaps_ * 4);
     locSig_.assign((dE_ - dS_) / blk_ + 2, 0.f);
@@ -208,6 +217,7 @@ void DeclickChannel::prepare(double fs, bool crackle) {
 void DeclickChannel::reset() {
     std::fill(raw_.begin(), raw_.end(), 0.f);
     std::fill(rest_.begin(), rest_.end(), 0.f);
+    std::fill(past_.begin(), past_.end(), 0.f);
     std::fill(outQRaw_.begin(), outQRaw_.end(), 0.f);
     std::fill(outQRest_.begin(), outQRest_.end(), 0.f);
     inFill_ = 0;
@@ -226,6 +236,9 @@ bool DeclickChannel::push(const float* in, float* outRaw, float* outRest, int m)
     std::memcpy(outRest, &outQRest_[rp_], sizeof(float) * fromOld);
     rp_ += fromOld;
     inFill_ += m;
+#ifdef VC_DEV
+    devPos_ += m;
+#endif
     return doHop;
 }
 
@@ -583,8 +596,9 @@ void DeclickChannel::detect(float k, const DeclickParams& prm) {
     sig_ = robustSigma(md_.data());
     sigF_ = robustSigma(ef_.data());
     sigB_ = robustSigma(eb_.data());
-    const float thF = std::max(extentK * k * sigF_, kThreshAbs);
-    const float thB = std::max(extentK * k * sigB_, kThreshAbs);
+    const float kx = extentK * (second_ ? kAsked_ : k);   // (extent: the threshold asked for)
+    const float thF = std::max(kx * sigF_, kThreshAbs);
+    const float thB = std::max(kx * sigB_, kThreshAbs);
     // Dynamic threshold: local robust standard deviation (8 ms window), never
     // below frameFloor × that of the frame. In a dense or noisy passage
     // (cymbal, onset), the threshold rises locally; a click does not raise
@@ -608,11 +622,11 @@ void DeclickChannel::detect(float k, const DeclickParams& prm) {
     auto reject = [&](int a, int b) { if (rej_.size() < rej_.capacity()) rej_.push_back({a, b}); };
     // Music protection level: 0 = none (aggressive),
     // 1 = normal, 2 = maximum (audiophile).
-    const int prot = std::clamp(prm.protect, 0, 2);
-    const float og = (prot >= 2) ? 3.0f : onsetGuard;     // threshold × og on an onset
-    const float so = (prot >= 2) ? 2.0f : strongOnset;    // "sharp onset"
-    const float hs = (prot >= 2) ? 30.f : hugeScore;      // obvious click even on an onset
-    repRhoCur_ = (prot >= 2) ? 0.6f : (prot == 1) ? repRho : 0.85f;
+    const int prot = std::clamp(prm.protect, 0, 1);   // (maximum: normal + the evidence test)
+    const float og = onsetGuard;     // threshold × og on an onset
+    const float so = strongOnset;    // "sharp onset"
+    const float hs = hugeScore;      // obvious click even on an onset
+    repRhoCur_ = (prot == 1) ? repRho : 0.85f;
     auto handleCluster = [&](int cs, int ce, float score, int n0) {
         bool hfGap = false;
         // The group [cs, ce) contains the click and a bit of "smear" on each
@@ -667,14 +681,11 @@ void DeclickChannel::detect(float k, const DeclickParams& prm) {
             const bool onset = isOnset(s, e, onsetRatio);
             // An instrument panned to one side has no twin either: on an
             // onset, the threshold is never lowered.
-            if ((onset || prot >= 2) && sf < 1.f) sf = 1.f;   // nor at maximum protection
+            if (onset && sf < 1.f) sf = 1.f;
             float req = k * sf;
             if (onset) {
                 // On an onset: raised threshold. On a sharp onset, a long event
-                // is part of the attack (pluck, drum hit). At maximum
-                // protection, the decrackler never touches an onset (a crackle
-                // is masked there anyway).
-                if (crackle_ && prot >= 2) { local.protectedHits++; reject(cs, ce); return; }
+                // is part of the attack (pluck, drum hit).
                 req *= og;
                 if (e - s > longGap_ && score < hs * k && isOnset(s, e, so)) {
                     // … except, at normal protection, a single-channel click:
@@ -693,7 +704,7 @@ void DeclickChannel::detect(float k, const DeclickParams& prm) {
         const int ge = e + wPost_;
         if (!gaps_.empty()) {
             Gap& g = gaps_.back();
-            if (gs - g.e < mergeDist_) {  // nearby gaps: merged if possible
+            if (gs - g.e < (strict_ ? 3 : mergeDist_)) {  // nearby gaps: merged if possible
                 if (ge - g.s <= allowed) { g.e = std::max(g.e, ge); g.hf = g.hf && hfGap; g.z = std::max(g.z, score / k); g.tw = std::min(g.tw, crackle_ ? 0.f : twinCorr(n0)); return; }
                 if (gs < g.e) gs = g.e;  // otherwise no overlap
             }
@@ -727,7 +738,7 @@ void DeclickChannel::detect(float k, const DeclickParams& prm) {
         if (!(a > std::max(kScan * sl, kThreshAbs)) && !(vc > kScan && a > kThreshAbs)) continue;
         if (cs >= 0) {
             const int hole = n - lf - 1;
-            if (!(hole <= gMerge_ || (hole <= gBridge_ && n + 1 - cs <= lmaxCur_ + 2 * p_))) {
+            if (!(hole <= gMerge_ || (!strict_ && hole <= gBridge_ && n + 1 - cs <= lmaxCur_ + 2 * p_))) {
                 handleCluster(cs, lf + 1, best, n0);
                 cs = -1;
             }
@@ -870,7 +881,7 @@ bool DeclickChannel::jointInterp(int gs, int L, const double* cc, int order, con
     // clicks of either channel set to zero: ≈ 4 times less computation than
     // the full covariance, for an equivalent estimate.
     auto near = [](const std::vector<Gap>& G, int t) {
-        for (const Gap& g : G) if (t >= g.s - 2 && t < g.e + 2) return true;
+        for (const Gap& g : G) if (g.ok && t >= g.s - 2 && t < g.e + 2) return true;
         return false;
     };
     const int t0 = std::max(K + 1, gs - xTrain_), t1 = std::min(B_ - K - 1, ge + xTrain_);
@@ -1015,12 +1026,27 @@ void DeclickChannel::hop(const DeclickParams& prm) {
 
 void DeclickChannel::hopAnalyze(const DeclickParams& prm) {
     float k = (prm.kOverride > 0.f && prm.intensity > 0.f) ? prm.kOverride : declickThreshold(prm.intensity);
-    protCur_ = prm.pitchProtect ? std::clamp(prm.protect, 0, 2) : 0;
-    // Decrackler: full (reweighted) repair of each crackle; the soft, capped
-    // repair is kept at maximum protection.
-    softRepair_ = crackle_ && protCur_ >= 2;
-    // Thresholds balanced against these repairs (bench/): slightly raised.
-    if (!softRepair_) k *= crackle_ ? 1.3f : 1.05f;
+    strict_ = prm.protect >= 2;
+    protCur_ = prm.pitchProtect ? std::clamp(prm.protect, 0, 1) : 0;
+    if (strict_) std::memcpy(&past_[size_t(pastLen_)], raw_.data(), sizeof(float) * B_);
+    // Thresholds balanced against the fine repair (bench/): slightly raised.
+    k *= crackle_ ? 1.3f : 1.05f;
+    kAsked_ = k;
+    second_ = protCur_ == 1 && k > 0.f;
+    if (second_) {
+        // Searched lower, then judged event by event (plausible()): more clicks
+        // found AND fewer false detections (bench/). Same meaning of the scale:
+        // a lower sensitivity must be surer.
+        quickMin_ = crackle_ ? 0.5f + 3.f * std::log(k / 11.4f) : -1.2f + 3.f * std::log(k / 10.3f);
+        // (maximum protection: only the surest ones are worth the evidence test)
+        if (strict_) quickMin_ = std::max(quickMin_, 0.f) + 1.5f;
+        float low = strict_ ? 0.8f : 0.65f;
+#ifdef VC_DEV
+        if (std::getenv("VC_QCK")) low = 0.5f;
+        if (std::getenv("VC_EVD")) { low = 0.65f; quickMin_ = -4.f; }   // (training data)
+#endif
+        k = std::max(std::min(k, 5.f), k * low);
+    }
     kCur_ = k;
     lmaxCur_ = std::clamp(roundi(prm.maxClickMs * 1e-3 * fs_), 1, lmaxMax_);
     mbOn_ = prm.multiband;
@@ -1106,7 +1132,9 @@ void DeclickChannel::hopDetect(const DeclickParams& prm, const DeclickChannel* o
             }
         }
     }
-    if (k > 0.f && !crackle_ && bigOn && prm.protect < 2) bigClicks(k);
+    if (k > 0.f && !crackle_ && bigOn) bigClicks(kAsked_);
+    if (k > 0.f && second_)
+        for (size_t i = 0; i < gaps_.size(); ++i) gaps_[i].ok = gaps_[i].z > 1e8f || plausible(gaps_[i]);
     // Snapshot read by the other channel during the repairs (identical result
     // whether the two channels are repaired one after the other or in parallel).
     std::memcpy(restPre_.data(), rest_.data(), sizeof(float) * B_);
@@ -1205,6 +1233,144 @@ void DeclickChannel::bigClicks(float k) {
     if (gaps_.size() > n0) std::sort(gaps_.begin(), gaps_.end(), [](const Gap& a, const Gap& b) { return a.s < b.s; });
 }
 
+// Maximum protection: inside a repair [gs, gs + L), keeps only the samples where
+// the correction clearly exceeds what the interpolation itself does not know
+// (its standard deviation, from the inverse of the normal equations); the others
+// get the recording back, exactly, and the click is solved again with them as
+// known samples.
+void DeclickChannel::onlyTheDefect(int gs, int L, const double* cc, int order, const DeclickChannel* other) {
+    if (L > static_cast<int>(emLam_.size()) || gs - order < 0 || gs + L + order > B_) return;
+    const float* x = &raw_[gs];
+    const int bi = std::clamp((gs + L / 2 - dS_) / blk_, 0, static_cast<int>(locSig_.size()) - 1);
+    double se = std::max(double(sigF_) * locSig_[bi] / std::max(double(sig_), 1e-12), 1e-9);
+    // (sounds made of pulses, brass for instance: their strongest errors count too)
+    int na = 0;
+    for (int t = std::max(eS_, gs - locHalf_); t < std::min(eE_, gs + L + p_ + locHalf_) && na < static_cast<int>(absbuf_.size()); ++t)
+        if (t < gs || t >= gs + L + p_) absbuf_[na++] = std::fabs(ef_[t]);
+    if (na > 32) {
+        const int at = na * 95 / 100;
+        std::nth_element(absbuf_.begin(), absbuf_.begin() + at, absbuf_.begin() + na);
+        se = std::max(se, 0.6 * absbuf_[at]);
+    }
+    float all = 0.f;
+    if (!lsar_.solve(rest_.data(), gs, L, cc, order)) return;
+    lsar_.inverseDiag(L, order, emLam_.data());
+    for (int i = 0; i < L; ++i) { emAbs_[i] = std::fabs(x[i] - rest_[gs + i]); all = std::max(all, emAbs_[i]); }
+    // … and only where the recording itself is strange (error of the model): next
+    // to a click, a pulse of the music would be drawn into the repair.
+    const int reach = roundi(1.2e-4 * fs_);
+    auto strange = [&](int i) {
+        for (int t = std::max(eS_, gs + i - reach); t <= std::min(eE_ - 1, gs + i + reach); ++t) if (std::fabs(md_[t]) > 3.f * locSig_[bi]) return true;
+        return false;
+    };
+    for (int i = 0; i < L; ++i) emPrior_[i] = emAbs_[i] > 3.0 * se * std::sqrt(std::max(emLam_[i], 0.0)) && emAbs_[i] > 0.04f * all && strange(i);
+    for (int i = 0; i < L; ++i) {
+        const bool in = emPrior_[i] > 0.f || (i > 0 && emPrior_[i - 1] > 0.f && i + 1 < L && emPrior_[i + 1] > 0.f);
+        emLam_[i] = in ? 0.0 : 1e9;
+    }
+    // Each piece left must be a certain defect by itself.
+    const int hole = roundi(0.25e-3 * fs_);
+    for (int i = 0; i < L; ++i) {
+        if (emLam_[i] != 0.0) continue;
+        int last = i;
+        for (int j = i; j < L && j - last <= hole; ++j) if (emLam_[j] == 0.0) last = j;
+        if (!certain(Gap{gs + i - wPre_, gs + last + 1 + wPost_}, other, i == 0 && last == L - 1 ? 0.f : kNearMargin)) for (int j = i; j <= last; ++j) emLam_[j] = 1e9;
+        i = last;
+    }
+    lsar_.solveWeighted(rest_.data(), gs, L, cc, order, x, emLam_.data());
+    // The defect is not infinite: the recording still tells something where it is weak.
+    for (int i = 0; i < L; ++i) if (emLam_[i] == 0.0) { const double c = x[i] - rest_[gs + i]; emLam_[i] = se * se / std::max(c * c, se * se); }
+    lsar_.solveWeighted(rest_.data(), gs, L, cc, order, x, emLam_.data());
+    for (int i = 0; i < L; ++i) if (emLam_[i] >= 1e9) rest_[gs + i] = x[i];
+}
+
+// What surrounds the event: a click is stronger than its surroundings, leaves
+// them unchanged, and is seldom the same in both channels.
+void DeclickChannel::quickLook(const Gap& g, float* f) const {
+    const auto lg = [](double v) { return static_cast<float>(std::log(std::max(v, 1e-12))); };
+    const int g2 = g1_ / 2, w4 = 4 * g1_, w8 = 8 * g1_;
+    const int s = g.s, e = g.e;
+    const int b0 = std::max(eS_ + 1, s - g2 - w8), b1 = std::max(b0 + 1, s - g2), a0 = std::min(eE_ - 1, e + g2), a1 = std::max(a0 + 1, std::min(eE_, a0 + w8));
+    float P = 0.f;
+    for (int i = std::max(eS_, s); i < std::min(eE_, e); ++i) P = std::max(P, std::fabs(md_[i]));
+    P = std::max(P, 1e-9f);
+    double mB = 0, mA = 0, dB = 0, dA = 0, xB = 0, xA = 0;
+    float top = 0.f;
+    int many = 0;
+    for (int i = b0; i < b1; ++i) { const float v = std::fabs(md_[i]); top = std::max(top, v); many += v > 0.3f * P; }
+    for (int i = a0; i < a1; ++i) { const float v = std::fabs(md_[i]); top = std::max(top, v); many += v > 0.3f * P; }
+    const int nb0 = std::max(b0, b1 - w4), na1 = std::min(a1, a0 + w4);
+    for (int i = nb0; i < b1; ++i) { mB += double(md_[i]) * md_[i]; const double d = double(raw_[i]) - raw_[i - 1]; dB += d * d; xB += double(raw_[i]) * raw_[i]; }
+    for (int i = a0; i < na1; ++i) { mA += double(md_[i]) * md_[i]; const double d = double(raw_[i]) - raw_[i - 1]; dA += d * d; xA += double(raw_[i]) * raw_[i]; }
+    const double nB = std::max(1, b1 - nb0), nA = std::max(1, na1 - a0);
+    mB /= nB; dB /= nB; xB /= nB; mA /= nA; dA /= nA; xA /= nA;
+    const float y0 = raw_[s - 1], y1 = raw_[e];
+    float bump = 1e-9f;
+    for (int i = s; i < e; ++i) bump = std::max(bump, std::fabs(raw_[i] - (y0 + (y1 - y0) * float(i - s + 1) / float(e - s + 1))));
+    const int nLoc = static_cast<int>(locSig_.size()) - 1;
+    const float sl = locSig_[std::clamp(((s + e) / 2 - dS_) / blk_, 0, nLoc)];
+    const float r0 = std::max(sigF_ > 0.f ? sig_ / sigF_ : 1.f, 1e-6f);   // md_ → units of the signal, roughly
+    int pk = std::clamp(s, eS_, eE_ - 1);
+    for (int i = std::max(eS_, s); i < std::min(eE_, e); ++i) if (std::fabs(md_[i]) > std::fabs(md_[pk])) pk = i;
+    f[0] = lg(P / std::max(sl, 1e-9f));
+    f[1] = 0.5f * lg(double(P) * P / std::max(std::max(mA, mB), 1e-18));
+    f[2] = 0.5f * (lg(mA + 1e-18) - lg(mB + 1e-18));
+    f[3] = 0.5f * (lg(dA) - lg(dB));
+    f[4] = 0.5f * (lg(xA) - lg(xB));
+    f[5] = lg(bump / std::sqrt(std::max({xA, xB, 1e-16})));
+    f[6] = lg(double(e - s) / fs_ * 1000.0);
+    f[7] = twinCorr(pk);
+    const float tr = twinRatio(pk);
+    f[8] = tr < 0.f ? 0.f : lg(tr + 1e-3f);
+    f[9] = tr < 0.f ? 1.f : 0.f;
+    f[10] = lg(P / std::max(top, 1e-9f));
+    f[11] = std::log1p(float(many));
+    f[12] = lg(std::fabs(y1 - y0) / bump + 0.01f);
+    f[13] = 0.25f * lg(bump / 1e-4f);
+    f[14] = 0.25f * lg(sl / r0 / 1e-4f);
+}
+
+bool DeclickChannel::plausible(const Gap& g) const {
+    float f[kQuick];
+    quickLook(g, f);
+#ifdef VC_DEV
+    static FILE* dump = std::getenv("VC_QCK") ? std::fopen(std::getenv("VC_QCK"), "wb") : nullptr;
+    if (dump) {
+        const float h[4] = {float(devId_), float(devPos_ - B_ + g.s), float(devPos_ - B_ + g.e), g.z};
+        std::fwrite(h, 4, 4, dump); std::fwrite(f, 4, kQuick, dump);
+        return true;
+    }
+#endif
+    const float* w = crackle_ ? qkw::kCrackle : qkw::kClick;
+    float out = w[qkw::kHidden * (kQuick + 1) + qkw::kHidden];
+    for (int h = 0; h < qkw::kHidden; ++h) {
+        const float* r = w + h * (kQuick + 1);
+        float v = r[kQuick];
+        for (int i = 0; i < kQuick; ++i) v += r[i] * std::clamp(f[i], -12.f, 12.f);
+        out += w[qkw::kHidden * (kQuick + 1) + h] * std::tanh(v);
+    }
+    // The lower the sensitivity, the surer it must be (and stronger than the old threshold allows).
+    return out > quickMin_;
+}
+
+// (reads only what no phase in progress is writing: the recording of both channels)
+bool DeclickChannel::certain(const Gap& g, const DeclickChannel* other, float margin) {
+    const int a = pastLen_ + g.s, b = pastLen_ + g.e;
+#ifdef VC_DEV
+    static FILE* dump = std::getenv("VC_EVD") ? std::fopen(std::getenv("VC_EVD"), "wb") : nullptr;
+    if (dump) {
+        float f[Evidence::kFeat + 4];
+        if (evid_.measure(past_.data(), other ? other->past_.data() : nullptr, pastLen_ + B_, a, b, f + 4)) {
+            evid_.comesBack(past_.data(), other ? other->past_.data() : nullptr, pastLen_ + B_, b, f + 4);
+            f[0] = float(devId_); f[1] = float(devPos_ - B_ + g.s); f[2] = float(devPos_ - B_ + g.e); f[3] = g.z;
+            std::fwrite(f, 4, Evidence::kFeat + 4, dump);
+        }
+        return true;
+    }
+#endif
+    return evid_.isDefect(past_.data(), other ? other->past_.data() : nullptr, pastLen_ + B_, a, b, margin);
+}
+
 void DeclickChannel::hopRepair(const DeclickParams& prm, const DeclickChannel* other) {
     (void)prm;
     const float k = kCur_;
@@ -1216,18 +1382,50 @@ void DeclickChannel::hopRepair(const DeclickParams& prm, const DeclickChannel* o
         stats_.stereoOnset += pending_.stereoOnset;
         // Repair, with a bounded computing budget (guaranteed real time).
         const int budget = H_ / 2;
-        int used = 0, count = 0, nLong = 0;
+        int used = 0, count = 0;
         double emUsed = 0.0;
         const float* clean = (twoPass && !gaps_.empty()) ? scratch_.data() : rest_.data();
         int prevEnd = 0;
+        // (gaps_ itself is read by the other channel: never modified here)
+        if (strict_) for (size_t gi = 0; gi < gaps_.size(); ++gi) {
+            // Near another event (5 ms), the measurements are troubled: be surer still.
+            const int close = roundi(5e-3 * fs_);
+            const Gap& g = gaps_[gi];
+            bool alone = true;
+            for (size_t gj = 0; gj < gaps_.size() && alone; ++gj) alone = gj == gi || !gaps_[gj].ok || gaps_[gj].s > g.e + close || gaps_[gj].e < g.s - close;
+            sure_[gi] = g.ok && certain(g, other, alone ? 0.f : kNearMargin);
+        }
+        else for (size_t gi = 0; gi < gaps_.size(); ++gi) sure_[gi] = gaps_[gi].ok;
+        // The finer models (few per hop) and their computing time go to the longest
+        // clicks, the ones that need them most, wherever they are in the hop.
+        int fine[2] = {-1, -1};
+        double kept[2] = {0.0, 0.0};
+        const int padLen = emPadPre_ + emPadPost_;
+        for (int q = 0; q < std::min(2, maxLongPerHop_); ++q) {
+            int best = 0;
+            for (size_t gi = 0; gi < gaps_.size(); ++gi) {
+                const int len = gaps_[gi].e - gaps_[gi].s;
+                if (!sure_[gi] || int(gi) == fine[0] || len <= best) continue;
+                best = len;
+                fine[q] = int(gi);
+            }
+            if (fine[q] < 0) break;
+            const double c = emCost(best + padLen, std::clamp(3 * (best + padLen), p_, pHiMax_));
+            if (kept[0] + c <= emBudget_) kept[q] = c;
+        }
         for (size_t gi = 0; gi < gaps_.size(); ++gi) {
             Gap g = gaps_[gi];
+            const bool isFine = int(gi) == fine[0] || int(gi) == fine[1];
+            if (int(gi) == fine[0]) kept[0] = 0.0;
+            if (int(gi) == fine[1]) kept[1] = 0.0;
             const int nextStart = (gi + 1 < gaps_.size()) ? gaps_[gi + 1].s : B_;
+            if (!sure_[gi]) { stats_.protectedHits++; continue; }
             // A burst of clicks close together (light scratch): the next clicks,
             // still there, would spoil the context of this repair. They are first
             // bridged by a quick interpolation (redone properly at their turn).
-            if (burstPre_ > 0 && !softRepair_) {
+            if (burstPre_ > 0) {
                 for (size_t gj = gi + 1; gj < gaps_.size() && gaps_[gj].s < g.e + burstPre_; ++gj) {
+                    if (!sure_[gj]) continue;
                     const Gap& h = gaps_[gj];
                     if (h.s - p_ >= 0 && h.e + p_ <= B_ && h.e - h.s <= static_cast<int>(keep_.size()))
                         lsar_.solve(rest_.data(), h.s, h.e - h.s, c_.data(), p_);
@@ -1237,44 +1435,50 @@ void DeclickChannel::hopRepair(const DeclickParams& prm, const DeclickChannel* o
             // replaces only the part where the click dominates. The gap is first
             // widened a little (the weights keep the original where there is no click).
             const int Lcore = g.e - g.s, coreS = g.s, coreE = g.e;
-            bool em = !softRepair_ && !g.hf && mbOn_ && emIters > 0 && Lcore >= emMin_;
+            int emOrd = 0;
+            bool em = !g.hf && mbOn_ && emIters > 0 && Lcore >= emMin_;
             if (em) {
                 int ns = g.s, ne = g.e;
                 if (Lcore >= emPadMin_) {
-                    ns = std::min(g.s, std::max(g.s - emPadPre_, prevEnd + 1));
-                    ne = std::max(g.e, std::min(g.e + emPadPost_, nextStart - 1));
+                    // (maximum protection: hardly any widening)
+                    const int pre = strict_ ? emPadPre_ / 6 : emPadPre_, post = strict_ ? emPadPost_ / 2 : emPadPost_;
+                    ns = std::min(g.s, std::max(g.s - pre, prevEnd + 1));
+                    ne = std::max(g.e, std::min(g.e + post, nextStart - 1));
                 }
                 // Within the computing budget (with the order that will be used), and
                 // room for the model on both sides; otherwise the plain repair.
                 const int Lw = ne - ns;
-                const int ord = (Lw > longGap_ && nLong < maxLongPerHop_) ? std::clamp(3 * Lw, p_, pHiMax_) : p_;
-                em = Lw <= static_cast<int>(emLam_.size()) && ns >= pHiMax_ && ne + pHiMax_ <= B_ &&
-                     emUsed + emCost(Lw, ord) <= emBudget_;
-                if (em) { g.s = ns; g.e = ne; emUsed += emCost(Lw, ord); }
+                int ord = (Lw > longGap_ && isFine) ? std::clamp(3 * Lw, p_, pHiMax_) : p_;
+                const bool room = Lw <= static_cast<int>(emLam_.size()) && ns >= pHiMax_ && ne + pHiMax_ <= B_;
+                // Short of computing time: a simpler model rather than no fine repair.
+                const int ords[3] = {ord, std::min(ord, 48), p_};
+                em = false;
+                for (int o : ords)
+                    if (room && !em && emUsed + kept[0] + kept[1] + emCost(Lw, o) <= emBudget_) { em = true; ord = o; }
+                if (em) { g.s = ns; g.e = ne; emUsed += emCost(Lw, ord); emOrd = ord; }
             }
             int L = g.e - g.s;
             if (count >= maxGaps_ || used + L > budget) { stats_.overBudget++; continue; }
             const double* cc = c_.data();
             int order = p_;
-            if (L > longGap_ && nLong < maxLongPerHop_) {
+            if (L > longGap_ && isFine && !(em && emOrd <= p_)) {
                 // Long click: model of order ≈ 3 × length (bounded), estimated on
                 // the signal roughly cleared of clicks.
-                order = estimateHighOrder(clean, (g.s + g.e) / 2, std::clamp(3 * L, p_, pHiMax_));
+                order = estimateHighOrder(clean, (g.s + g.e) / 2, em ? emOrd : std::clamp(3 * L, p_, pHiMax_));
                 cc = cH_.data();
-                ++nLong;
             }
             if (g.hf && L > static_cast<int>(keep_.size())) continue;
             const int L0 = L, s0 = g.s;
-            if ((softRepair_ && L <= softMax_) || ((mbOn_ || g.hf) && L <= static_cast<int>(keep_.size())))
+            if ((mbOn_ || g.hf) && L <= static_cast<int>(keep_.size()))
                 std::memcpy(keep_.data(), &rest_[g.s], sizeof(float) * L);
             bool solved = false;
-            if (oth && !softRepair_ && !g.hf && Lcore >= jointMin_) {
-                bool clear = true;   // the other channel must be healthy at this spot
-                for (const Gap& og2 : oth->gaps_) if (og2.s < g.e + xK_ && g.s - xK_ < og2.e) { clear = false; break; }
+            if (oth && !g.hf && Lcore >= jointMin_) {
+                bool clear = true;   // the other channel must be healthy at this spot (or much less damaged)
+                for (const Gap& og2 : oth->gaps_) if (og2.ok && og2.z > 0.7f * g.z && og2.s < g.e + xK_ && g.s - xK_ < og2.e) { clear = false; break; }
                 if (clear && jointInterp(g.s, L, cc, order, oth)) { solved = true; stats_.joint++; }
             }
             if (solved || lsar_.solve(rest_.data(), g.s, L, cc, order)) {
-                if (!softRepair_ && extendK > 0.f && !g.hf) {
+                if (extendK > 0.f && !g.hf) {
                     // Extension: a vinyl click has a decaying "tail" (RIAA
                     // correction). After the repair, if the prediction error
                     // stays strong just after (or just before) the gap, the tail
@@ -1314,7 +1518,7 @@ void DeclickChannel::hopRepair(const DeclickParams& prm, const DeclickChannel* o
                     em = false;
                     g.s = coreS; g.e = coreE; L = Lcore;
                 }
-                if (hitScore > 0.f && !softRepair_ && g.z * kCur_ < hitScore && g.tw > hitTwin) {
+                if (hitScore > 0.f && g.z * kCur_ < hitScore && g.tw > hitTwin) {
                     // Hit of the music, not a click (original work): the same jumps
                     // in both channels, a weak detection, and a repair that would
                     // change the sound by more than the level of the music around
@@ -1329,35 +1533,6 @@ void DeclickChannel::hopRepair(const DeclickParams& prm, const DeclickChannel* o
                         continue;
                     }
                 }
-                if (softRepair_ && L <= softMax_) {
-                    // Soft (Wiener-type) repair: r = original − interpolation
-                    // holds the crackle + the interpolation error. Only the part
-                    // that exceeds this expected error is removed.
-                    double R0 = 0.0;
-                    for (int j = 0; j <= p_; ++j) R0 += c_[j] * c_[j];
-                    const int bi = std::clamp(((g.s + g.e) / 2 - dS_) / blk_, 0, static_cast<int>(locSig_.size()) - 1);
-                    const double sI = locSig_[bi] / std::max(R0, 1e-12);  // interpolation error (1 sample)
-                    const double sF = sigF_ * locSig_[bi] / std::max(static_cast<double>(sig_), 1e-12);  // local prediction error
-                    // Expected interpolation error: ~sI for an isolated sample,
-                    // ~sF per sample for a longer gap (cautious).
-                    const double En = (L == 1) ? sI * sI : L * sF * sF;
-                    double Er = 0.0;
-                    for (int i = 0; i < L; ++i) { const double r = keep_[i] - rest_[g.s + i]; Er += r * r; }
-                    double gain = (Er > 0.0) ? std::max(0.0, 1.0 - softBeta * En / Er) : 0.0;
-                    // A crackle is small: above crackleCap, it is not a
-                    // crackle (drum attack, steep edge…).
-                    if (protCur_ > 0) {
-                        const float cap = (protCur_ >= 2) ? 0.5f * crackleCap : crackleCap;
-                        for (int i = 0; i < L; ++i)
-                            if (std::fabs(keep_[i] - rest_[g.s + i]) * gain > cap) { gain = 0.0; break; }
-                    }
-                    for (int i = 0; i < L; ++i)
-                        rest_[g.s + i] = static_cast<float>(keep_[i] - gain * (keep_[i] - rest_[g.s + i]));
-                    if (gain <= 0.0) {  // nothing removed: the exact original is put back
-                        std::memcpy(&rest_[g.s], keep_.data(), sizeof(float) * L);
-                        continue;
-                    }
-                }
                 // Multiband (without the tail extension, which changes the gap).
                 if (g.hf) {
                     if (L > static_cast<int>(keep_.size()) || !multibandGate(g.s, g.e, true, mbBeta)) continue;
@@ -1366,11 +1541,12 @@ void DeclickChannel::hopRepair(const DeclickParams& prm, const DeclickChannel* o
                     // Safety net: the band gate after the reweighted repair, gentle in
                     // the treble, strict below 1 kHz: a vinyl click carries little bass,
                     // and the bass of the music is the hardest part to re-invent.
-                    if (emGate > 0.f && L <= static_cast<int>(keep_.size())) {
+                    if (emGate > 0.f && !strict_ && L <= static_cast<int>(keep_.size())) {
                         std::memcpy(keep_.data(), &raw_[g.s], sizeof(float) * L);
                         if (!multibandGate(g.s, g.e, false, emGate, emGateBass)) continue;
                     }
-                } else if (mbOn_ && g.s == s0 && L == L0 && !multibandGate(g.s, g.e, false, mbBeta)) continue;
+                } else if (mbOn_ && !strict_ && g.s == s0 && L == L0 && !multibandGate(g.s, g.e, false, mbBeta)) continue;
+                if (strict_) onlyTheDefect(g.s, L, cc, order, other);
                 stats_.repaired++;
                 used += L;
                 ++count;
@@ -1382,6 +1558,7 @@ void DeclickChannel::hopRepair(const DeclickParams& prm, const DeclickChannel* o
 }
 
 void DeclickChannel::hopOutput() {
+    if (strict_) std::memmove(past_.data(), past_.data() + H_, sizeof(float) * size_t(pastLen_));
     std::memcpy(outQRaw_.data(), &raw_[i0_], sizeof(float) * H_);
     std::memcpy(outQRest_.data(), &rest_[i0_], sizeof(float) * H_);
     std::memmove(raw_.data(), raw_.data() + H_, sizeof(float) * (B_ - H_));
@@ -1397,6 +1574,9 @@ bool Declicker::prepare(double fs, int channels, bool crackle) {
     if (channels < 1 || channels > kMaxChannels || !(fs >= 8000.0 && fs <= 400000.0)) return false;
     ch_.assign(channels, DeclickChannel{});
     for (auto& c : ch_) c.prepare(fs, crackle);
+#ifdef VC_DEV
+    for (int c = 0; c < channels; ++c) ch_[c].devId_ = c + (crackle ? 2 : 0);
+#endif
     raw_.assign(static_cast<size_t>(kChunk) * channels, 0.f);
     rest_.assign(static_cast<size_t>(kChunk) * channels, 0.f);
     fadeLen_ = std::max(1, roundi(0.010 * fs));

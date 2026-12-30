@@ -25,3 +25,4 @@ settings.json
 # Desktop build outputs
 build-desktop/
 dist/
+__pycache__/

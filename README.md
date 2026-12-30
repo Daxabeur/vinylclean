@@ -206,7 +206,7 @@ goes back to manual; the choice is remembered.
 |---|---|
 | **None** | Also repairs on drum hits and notes; on a sharp attack, only the treble (> 3 kHz) is softened. A perfectly periodic synth sound stays protected. Removes the most large clicks. |
 | **Normal** (default) | Raises the threshold on attacks and protects periodic sounds. |
-| **Maximum** | Never touches an attack. May let through a click hidden *inside* a drum hit. |
+| **Maximum** | Repairs only what is **certainly** a defect of the disc. In doubt, nothing is touched: the rest of the sound goes through bit for bit, so many clicks and most of the crackle remain. |
 
 ### Advanced settings
 
@@ -540,8 +540,8 @@ the measured drift is shown in "Sound card and quality").
 used (sensitivity, protection, phono preamp, anti-distortion; the file is treated as one side from its start). When it is
 done, listen to **Original / Cleaned** at the same position, then **Download**. A 20-minute side takes about a minute
 in normal quality. Everything stays on your computer.
-- **Maximum quality**: choose it before **Clean**. Several passes over the whole file, order-240 models, analysis of
-  what comes before and after each instant. Progress bar, time left, **Cancel**. Count about the duration of the music
+- **Maximum quality**: choose it before **Clean**. Several passes over the whole file, order-240 models, a small neural
+  detector, analysis of what comes before and after each instant. Progress bar, time left, **Cancel**. Count about the duration of the music
   on an ordinary PC (less with several cores). Long files at 96 kHz need a lot of memory (several GB). Sensitivity and
   maximum click length apply; "fine repair" and "linked channels" only concern normal quality.
 - **What was removed**: tick the box to also get a "… (removed)" file to listen to.
@@ -576,17 +576,21 @@ themselves (`.github/workflows/`).
 records) and measures the result. "Removed" = the click is no longer audible according to a simple masking model.
 Sensitivity 3, 48 kHz, tuning music:
 
-| | 1.15.0 | 1.16.0 real time | 1.16.0 maximum quality |
-|---|---|---|---|
-| Audible clicks removed | 33.6 % | 40.4 % | 58.2 % |
-| Crackle reduced by | 4.4 dB | 5.2 dB | 7.8 dB |
-| Spots worse than the input, per minute | 7.0 | 6.8 | 6.3 |
-| False detections on clean music, per minute | 8.4 | 6.6 | 8.9 |
+| | 1.16.0 real time | 1.17.0 real time | 1.16.0 max. quality | 1.17.0 max. quality |
+|---|---|---|---|---|
+| Audible clicks removed | 40.4 % | 44.7 % | 58.2 % | 68.7 % |
+| Crackle reduced by | 5.2 dB | 5.9 dB | 8.2 dB | 10.2 dB |
+| Spots worse than the input, per minute | 6.8 | 6.1 | 5.9 | 6.8 |
+| False detections on clean music, per minute | 6.6 | 4.2 | 7.5 | 4.7 |
+| *Music kept aside:* clicks removed | 40.2 % | 45.5 % | 49.5 % | 58.1 % |
+| *Music kept aside:* crackle reduced by | 4.9 dB | 5.2 dB | 6.0 dB | 7.2 dB |
 
-On music kept aside (13 pieces, 5 of them real, 44.1 / 48 / 96 kHz) the gains are smaller: see `bench/README.md`.
+**Maximum protection**: on 82 minutes of freely licensed music never used for tuning, not one sample of the clean music
+is changed (sensitivity 5). The price: the added defects are reduced by 1.3 dB only, against 5.1 dB in 1.16.0, which
+also touched the music in about 45 places per minute. Details: `bench/README.md`.
 
 ```bash
-python3 bench/make_music.py --out /tmp/music
+python3 bench/make_music.py /tmp/music
 python3 bench/run.py --bin build/vc-file --music /tmp/music --lib my_clicks.npz --args "--sens 3"
 ```
 
@@ -618,9 +622,20 @@ estimation. Local dynamic threshold, isolation test, protection of attacks and p
 passes, a third detector for obvious big clicks (by their size), then the **fine repair** (reweighted LSAR
 interpolation, higher order for long clicks).
 
-**Decrackle**: the same engine with a "crackle" profile: repairs ≤ 0.5 ms with the fine repair. At "Maximum"
-protection: soft Wiener-type repair (only the part exceeding the expected interpolation error is removed), capped
-amplitude.
+**Decrackle**: the same engine with a "crackle" profile: repairs ≤ 0.5 ms with the fine repair.
+
+**Second opinion** (since 1.17.0): the detectors search lower than the chosen sensitivity, then a tiny network (12 hidden
+units, a few microseconds) judges each event on 15 measurements of what surrounds it: more clicks found, fewer false
+detections, same load.
+
+**Maximum protection** (since 1.17.0): each repair must pass an evidence test (`core/evidence.*`): the event stands out of
+everything around it, the sound goes back to what it was, it does not come back like the pulses of an instrument, it is
+not the same in both channels, and what remains is ordinary music. Then only the samples where the correction clearly
+exceeds the uncertainty of the interpolation are changed.
+
+**Maximum quality** (computer only, since 1.17.0): a small convolutional network (18 000 weights, a few lines of C++, no
+library) reads the errors of three order-240 models and gives, for each sample, the probability and the strength of a
+defect. It only detects: the repair is done by the autoregressive models. How it was trained: `bench/train/`.
 
 **Anti-distortion**: groove velocity recovered through the exact inverse RIAA curve; ×2 oversampling (Kaiser-window
 half-band filter, with a second filter giving the exact, perfectly aligned derivative); tracing and tracking-error
@@ -636,15 +651,16 @@ variables.
 ## Project structure
 
 ```
-core/       DSP: ar, lsar, declick, decrackle (+ chain), maxclean (maximum quality), antidist, riaa.h, presets.h
+core/       DSP: ar, lsar, declick, decrackle (+ chain), maxclean (maximum quality), nndetect (its neural detector),
+            evidence (maximum protection), antidist, riaa.h, presets.h
 tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, autosens.h, drift.h, levels.h, recorder.h,
             usbkey.h, syscheck.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h
 web/        index.html (control page, English / French)
 desktop/    Windows / Linux version (vc_desktop.cpp, http_server.*, webview_gtk.h, extra.html, build.sh, packaging/)
 .github/    workflows: tests on every push (ci.yml), .exe + AppImage attached to each release (release.yml)
-tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, test_check.cpp, page_test_server.cpp, synth.h
+tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, test_check.cpp, test_strict.cpp (maximum protection), page_test_server.cpp, synth.h
 scripts/    install.sh, kiosk-install.sh, vc-usb, vc-power and vc-update (helpers), systemd services, default options
-bench/      measurement bench (music, damage, scores) — Python
+bench/      measurement bench (music, damage, scores), bench/train (training of the detectors) — Python
 cmake/      cross-compilation (PC → Pi), optional
 ```
 
@@ -662,6 +678,8 @@ cd build && ctest
 - M. Niedźwiecki, M. Ciołek, "Elimination of impulsive disturbances from archive audio signals using bidirectional
   processing", IEEE TASLP, 2013; M. Ciołek, M. Niedźwiecki, detection with prediction and interpolation errors,
   ICASSP 2017 (maximum quality).
+- A. van den Oord et al., "WaveNet", 2016; S. Bai, J. Z. Kolter, V. Koltun, "An empirical evaluation of generic
+  convolutional and recurrent networks for sequence modeling", 2018 (dilated convolutions of the neural detector).
 - S. V. Vaseghi, P. J. W. Rayner, impulse detection with an AR model, matched filter and LSAR, IEE Proc., 1990.
 - A. J. E. M. Janssen, R. N. J. Veldhuis, L. B. Vries, "Adaptive interpolation of discrete-time signals that can be modeled as autoregressive processes", IEEE TASSP, 1986.
 - A. Özdoğru, "Comparison of Autoregressive Model Based Perceptible Click Detection Algorithms", POSTER 2022, CTU Prague.

@@ -7,6 +7,8 @@
 //    processing, Niedźwiecki & Ciołek 2013), leave-one-out interpolation
 //    errors (Ciołek & Niedźwiecki 2017);
 //  - high-order models (the whole file is known).
+//  - since 1.17.0, a small neural detector (nndetect.h) tells where the disc added
+//    something, and how strong; the models do the repair.
 #pragma once
 
 #include "decrackle.h"
