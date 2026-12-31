@@ -63,6 +63,10 @@
       </div>
     </div>
     <p class="note" data-i18n="file.note"></p>
+    <div id="studioRow" class="row" hidden>
+      <button class="btn" id="studioGo" style="width:100%"><span data-i18n="studio.go"></span></button>
+      <p class="note" id="studioState" data-i18n="studio.note"></p>
+    </div>
   </section>
 </template>
 <script>
@@ -70,6 +74,8 @@
 (function () {
   // ---- Texts of the desktop version (English / French) ----
   Object.assign(I18N.en, {
+    "studio.go": "Advanced processing (VinylClean Studio)", "studio.note": "Another window: see the sound, repair by hand, tracks and .cue, cover, export of the album.",
+    "studio.ok": "VinylClean Studio is opening…", "studio.no": "VinylClean Studio is another file of the same release (vinylclean-studio…). Put it in the same folder as this program, then try again:",
     "file.quality": "Cleaning quality", "file.q.normal": "Normal", "file.q.max": "Maximum quality",
     "file.q.note": "Maximum quality: much better cleaning, but slower (several passes over the whole file, all the processor). Keep this page open.",
     "file.force": "Cleaning strength", "file.f.cur": "Current", "file.f.1": "light", "file.f.3": "normal", "file.f.5": "strong",
@@ -104,6 +110,8 @@
     "d.in": "input not found: {0}", "d.out": "output not found: {0}", "d.rate": "invalid sample rate"
   });
   Object.assign(I18N.fr, {
+    "studio.go": "Traitement avancé (VinylClean Studio)", "studio.note": "Une autre fenêtre : voir le son, réparer à la main, pistes et .cue, pochette, export de l'album.",
+    "studio.ok": "VinylClean Studio s'ouvre…", "studio.no": "VinylClean Studio est un autre fichier de la même version (vinylclean-studio…). Mets-le dans le même dossier que ce programme, puis réessaie :",
     "file.quality": "Qualité du nettoyage", "file.q.normal": "Normal", "file.q.max": "Qualité maximale",
     "file.q.note": "Qualité maximale : nettoyage bien meilleur, mais plus lent (plusieurs passes sur tout le fichier, avec tout le processeur). Garde cette page ouverte.",
     "file.force": "Force du nettoyage", "file.f.cur": "Actuelle", "file.f.1": "léger", "file.f.3": "normal", "file.f.5": "fort",
@@ -232,6 +240,15 @@
     try { localStorage.setItem("vc.fileForce", force); } catch (err) {}
     fileRender();
   });
+  // Only on this computer (not from a phone of the network).
+  $("studioRow").hidden = !["127.0.0.1", "localhost"].includes(location.hostname);
+  let studioWs = null;   // (the answer comes back on the connection of this card)
+  $("studioGo").addEventListener("click", () => { if (studioWs && studioWs.readyState === 1) studioWs.send(JSON.stringify({cmd: "studio"})); });
+  function studioAnswer(ok) {
+    const n = $("studioState");
+    n.dataset.i18n = ok ? "studio.ok" : "studio.no"; n.textContent = t(n.dataset.i18n) + " ";
+    if (!ok) { const a = document.createElement("a"); a.href = "https://github.com/Daxabeur/vinylclean/releases/latest"; a.target = "_blank"; a.textContent = "github.com/Daxabeur/vinylclean/releases"; n.append(a); }
+  }
   $("fileRem").addEventListener("change", () => {
     rem = $("fileRem").checked;
     try { localStorage.setItem("vc.fileRem", rem ? "1" : "0"); } catch (err) {}
@@ -287,7 +304,7 @@
 
   // File-cleaning messages: a second connection to the same server.
   (function fileWs() {
-    const w = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+    const w = studioWs = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
     w.onmessage = ev => {
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.type === "file") {
@@ -300,6 +317,7 @@
         }
         fileRender();
       }
+      else if (m.type === "studio") studioAnswer(m.ok);
       else if (m.type === "settings") $("fileFCur").textContent = m.sens >= 0 ? t("file.f.now", m.sens) : t("file.f.custom");
       else if (m.type === "recs" && m.dir) { recsDir = m.dir; showFolder(); }
     };

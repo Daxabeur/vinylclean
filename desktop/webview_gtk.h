@@ -17,6 +17,7 @@
 #include <unistd.h>
 #include <atomic>
 #include <chrono>
+#include <clocale>
 #include <condition_variable>
 #include <cstdlib>
 #include <mutex>
@@ -34,11 +35,11 @@ public:
 
     // Opens the window on url. Returns false (and leaves nothing running) if
     // WebKitGTK is missing or there is no graphical display.
-    bool open(const std::string& url, const std::string& title, const std::string& iconPath) {
+    bool open(const std::string& url, const std::string& title, const std::string& iconPath, int width = 1000, int height = 900) {
         if (th_.joinable()) return false;
         if (std::getenv("DISPLAY") == nullptr && std::getenv("WAYLAND_DISPLAY") == nullptr) return false;
         if (!load()) return false;
-        url_ = url; title_ = title; icon_ = iconPath;
+        url_ = url; title_ = title; icon_ = iconPath; w_ = width; h_ = height;
         state_ = 0;
         th_ = std::thread([this] { run(); });
         std::unique_lock<std::mutex> lk(m_);
@@ -68,6 +69,7 @@ public:
 private:
     using GCallback = void (*)();
     struct Fns {
+        void (*gtk_disable_setlocale)() = nullptr;
         int (*gtk_init_check)(int*, char***) = nullptr;
         void* (*gtk_window_new)(int) = nullptr;
         void (*gtk_window_set_title)(void*, const char*) = nullptr;
@@ -109,6 +111,7 @@ private:
     std::atomic<bool> closed_{false};
     void* win_ = nullptr;
     std::string url_, title_, icon_;
+    int w_ = 1000, h_ = 900;
 
     template <class T> static bool sym(void* lib, const char* name, T& out) {
         out = reinterpret_cast<T>(dlsym(lib, name));
@@ -124,6 +127,7 @@ private:
         void* gl  = dlopen("libglib-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
         if (!gtk || !gob || !gl) return false;
         bool ok = true;
+        ok &= sym(gtk, "gtk_disable_setlocale", f_.gtk_disable_setlocale);
         ok &= sym(gtk, "gtk_init_check", f_.gtk_init_check);
         ok &= sym(gtk, "gtk_window_new", f_.gtk_window_new);
         ok &= sym(gtk, "gtk_window_set_title", f_.gtk_window_set_title);
@@ -164,13 +168,18 @@ private:
     void run() {
         f_.g_set_prgname("vinylclean");          // window class: the desktop file and the icon are found
         f_.g_set_application_name("vinylclean");
+        // The language of the system for the dialogs, but numbers always with a point: with a
+        // decimal comma (French, German…), the messages exchanged with the page would be broken.
+        f_.gtk_disable_setlocale();
+        std::setlocale(LC_CTYPE, "");
+        std::setlocale(LC_MESSAGES, "");
         if (!f_.gtk_init_check(nullptr, nullptr)) { setState(2); return; }
         // Dark theme, like the page: lists and dialogs match it.
         if (void* gs = f_.gtk_settings_get_default()) f_.g_object_set(gs, "gtk-application-prefer-dark-theme", 1, nullptr);
         win_ = f_.gtk_window_new(0 /* GTK_WINDOW_TOPLEVEL */);
         if (!win_) { setState(2); return; }
         f_.gtk_window_set_title(win_, title_.c_str());
-        f_.gtk_window_set_default_size(win_, 1000, 900);
+        f_.gtk_window_set_default_size(win_, w_, h_);
         if (!icon_.empty()) f_.gtk_window_set_icon_from_file(win_, icon_.c_str(), nullptr);
         void* view = f_.webkit_web_view_new();
         if (!view) { f_.gtk_widget_destroy(win_); setState(2); return; }

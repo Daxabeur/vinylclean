@@ -302,6 +302,9 @@ void HttpServer::serve(intptr_t s) {
             while (n > 0 && xi < extra.size()) { *p++ = extra[xi++]; --n; }
             return n == 0 || recvAll(s, p, n);
         };
+        sockaddr_in peer{};
+        socklen_t pl = sizeof peer;
+        const bool local = getpeername(static_cast<sock_t>(s), reinterpret_cast<sockaddr*>(&peer), &pl) == 0 && (ntohl(peer.sin_addr.s_addr) >> 24) == 127;
         std::string msg;
         while (run_ && cl->alive) {
             unsigned char h2[2];
@@ -322,7 +325,7 @@ void HttpServer::serve(intptr_t s) {
             if (op == 0xA) continue;
             msg += payload;
             if (!fin) continue;
-            if (cb_.onMessage) { const std::string r = cb_.onMessage(msg); if (!r.empty()) cl->sendText(r); }
+            if (cb_.onMessage) { const std::string r = cb_.onMessage(msg, local); if (!r.empty()) cl->sendText(r); }
             msg.clear();
         }
         { std::lock_guard<std::mutex> lk(mu_);

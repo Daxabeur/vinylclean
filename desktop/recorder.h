@@ -431,10 +431,4 @@ inline std::vector<RecEntry> listRecordings(const std::string& dir) {
     return v;
 }
 
-inline uint64_t freeBytes(const std::string& dir) {
-    std::error_code ec;
-    const auto s = std::filesystem::space(u8(dir), ec);
-    return ec ? 0 : uint64_t(s.available);
-}
-
 } // namespace vcd

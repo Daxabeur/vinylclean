@@ -27,7 +27,7 @@ public:
     struct Callbacks {
         std::function<std::string()> page;                                   // GET /
         std::function<std::vector<std::string>()> onConnect;                 // messages for a new WebSocket client
-        std::function<std::string(const std::string&)> onMessage;            // text message; optional reply
+        std::function<std::string(const std::string&, bool local)> onMessage;  // text message; optional reply. local: from this computer
         std::function<ServedFile(const std::string& path)> file;             // any other GET (decoded path)
         // POST /upload?name=…&fmt=…[&batch=1][&q=max][&removed=1][&sens=0..5]: `read(buf, n)` returns the bytes read (0 = end/error).
         std::function<std::string(const std::string& name, const std::string& fmt, bool batch, bool maxQuality, bool removed, int sens, uint64_t length,

@@ -25,6 +25,7 @@
 #include "http_server.h"
 #include "json.h"
 #include "platform.h"
+#include "longclean.h"
 #include "maxclean.h"
 #include "recorder.h"
 #include "webview_gtk.h"
@@ -356,40 +357,22 @@ static bool cleanFile(const std::string& in, const std::string& out, const std::
     };
 
     if (maxQuality) {
-        // By stretches of about 90 s, each cleaned with the seconds before and after it
-        // as context: the memory needed does not depend on the length of the file (the
-        // whole file at once took 5 GB for 20 minutes at 96 kHz). The joins are put
-        // where nothing is repaired.
+        // By stretches, so that the memory needed does not depend on the length (core/longclean.h).
         bool ok = true;
         uint64_t frames = 0;
         try {
-            const size_t N = size_t(nch), piece = size_t(90) * rate, before = size_t(4) * rate, after = size_t(3) * rate;
-            std::vector<float> in, block(size_t(4096) * N);   // input not finished yet, from frame `base`
-            uint64_t base = 0, done = 0;                      // `done`: frames already written
-            bool end = false;
-            std::atomic<bool> cancel{false};
-            // One core is left to the sound that may be playing.
-            const int threads = std::max(1, int(std::thread::hardware_concurrency()) - 1);
-            // The anti-distortion follows the side from its start: applied to the joined result.
-            ChainParams clicksOnly = prm, distOnly = prm;
-            clicksOnly.dist.enabled = false;
-            distOnly.declick.intensity = distOnly.decrackle.intensity = 0.f;
-            Chain dc;
-            const bool dist = prm.dist.enabled;
-            size_t skip = 0;
-            if (dist) {
-                dc.prepare(rate, nch);
-                dc.setParams(distOnly);
-                if (prm.dist.autoPos) dc.distStartSide();
-                skip = size_t(dc.latency());
-            }
-            std::deque<float> dry;
-            std::vector<std::vector<float>> pl(N, std::vector<float>(512));
-            std::vector<const float*> pi(N);
-            std::vector<float*> po(N);
-            for (size_t c = 0; c < N; ++c) { pi[c] = pl[c].data(); po[c] = pl[c].data(); }
+            const size_t N = size_t(nch);
+            vc::LongCleanIO io;
+            io.wantRaw = wantRemoved;
+            io.progress = progress;
+            io.read = [&](float* b, size_t n) {
+                ma_uint64 got = 0;
+                ma_decoder_read_pcm_frames(&dec, b, n, &got);
+                if (s.riaa) for (size_t i = 0; i < size_t(got); ++i) for (size_t c = 0; c < N; ++c) b[i * N + c] = ph[c].tick(b[i * N + c], true, g, s.rumble);
+                return size_t(got);
+            };
             // Writes n cleaned frames (and what was removed from `raw`).
-            auto put = [&](const float* clean, const float* raw, size_t n) {
+            io.put = [&](const float* clean, const float* raw, size_t n) {
                 std::vector<float> part, rem;
                 for (size_t i = 0; ok && i < n; i += 4096) {
                     const size_t m = std::min<size_t>(4096, n - i);
@@ -401,74 +384,12 @@ static bool cleanFile(const std::string& in, const std::string& out, const std::
                         ok = writeRemoved(rem);
                     }
                 }
-                if (!ok) err = "write error (disk full?)";
+                return ok;
             };
-            // Through the anti-distortion (its delay removed). raw = nullptr: silence, to push the end out.
-            auto throughDist = [&](const float* clean, const float* raw, size_t n) {
-                std::vector<float> o, r;
-                for (size_t i = 0; ok && i < n; i += 512) {
-                    const size_t m = std::min<size_t>(512, n - i);
-                    for (size_t j = 0; j < m; ++j) for (size_t c = 0; c < N; ++c) pl[c][j] = clean ? clean[(i + j) * N + c] : 0.f;
-                    if (raw && wantRemoved) dry.insert(dry.end(), raw + i * N, raw + (i + m) * N);
-                    dc.process(pi.data(), po.data(), int(m));
-                    const size_t k0 = std::min(skip, m);
-                    skip -= k0;
-                    o.clear();
-                    for (size_t j = k0; j < m; ++j) for (size_t c = 0; c < N; ++c) o.push_back(pl[c][j]);
-                    r.assign(o.size(), 0.f);
-                    if (wantRemoved) for (auto& v : r) { v = dry.front(); dry.pop_front(); }
-                    if (!o.empty()) put(o.data(), r.data(), o.size() / N);
-                }
-            };
-            while (ok && !(end && done >= frames)) {
-                while (!end && in.size() / N < size_t(done - base) + piece + after) {
-                    ma_uint64 got = 0;
-                    ma_decoder_read_pcm_frames(&dec, block.data(), 4096, &got);
-                    for (size_t i = 0; i < size_t(got); ++i)
-                        for (size_t c = 0; c < N; ++c) {
-                            float v = block[i * N + c];
-                            if (s.riaa) v = ph[c].tick(v, true, g, s.rumble);
-                            in.push_back(v);
-                        }
-                    frames += got;
-                    if (got < 4096) end = true;
-                }
-                if (frames == done) break;
-                std::vector<float> x = in;
-                const double all = double(std::max<uint64_t>(std::max<uint64_t>(total, frames), 1)), here = double(done), span = double(std::min<uint64_t>(piece, frames - done));
-                if (!maxClean(x, nch, rate, clicksOnly, [&](double f) {
-                        if (progress && !progress(std::min(0.999, (here + f * span) / all))) cancel = true;
-                    }, &cancel, nullptr, threads)) { ok = false; err = "cancelled"; break; }
-                const size_t from = size_t(done - base), have = in.size() / N;
-                size_t to = have;
-                if (!(end && have <= from + piece + after)) {
-                    // Join: the first place after the 90 s where 5 ms are left as they were.
-                    const size_t quiet = size_t(rate) / 200, last = from + piece + after / 2;
-                    size_t run = 0;
-                    to = from + piece;
-                    for (size_t i = to; i < last; ++i) {
-                        bool same = true;
-                        for (size_t c = 0; c < N; ++c) same = same && x[i * N + c] == in[i * N + c];
-                        run = same ? run + 1 : 0;
-                        if (run == quiet) { to = i - quiet / 2; break; }
-                    }
-                }
-                bool inside = false;   // number of damaged spots repaired
-                size_t since = 0;
-                for (size_t i = from; i < to; ++i) {
-                    bool same = true;
-                    for (size_t c = 0; c < N; ++c) same = same && std::fabs(x[i * N + c] - in[i * N + c]) <= 1e-6f;
-                    since = same ? since + 1 : 0;
-                    if (!same && !inside) { ++res.clicks; inside = true; }
-                    if (since > 8) inside = false;
-                }
-                if (dist) throughDist(&x[from * N], &in[from * N], to - from); else put(&x[from * N], &in[from * N], to - from);
-                done = base + to;
-                const size_t drop = done - base > before ? size_t(done - base) - before : 0;
-                in.erase(in.begin(), in.begin() + std::ptrdiff_t(drop * N));
-                base += drop;
-            }
-            if (ok && dist) throughDist(nullptr, nullptr, size_t(dc.latency()));
+            const vc::LongClean r = vc::maxCleanLong(nch, rate, prm, total, io, &res.clicks, &frames);
+            if (r == vc::LongClean::Cancelled) err = "cancelled";
+            if (r == vc::LongClean::WriteError) err = "write error (disk full?)";
+            ok = r == vc::LongClean::Ok;
             ma_decoder_uninit(&dec);
             res.crackles = 0;
         } catch (const std::bad_alloc&) {
@@ -1087,7 +1008,7 @@ int main(int argc, char** argv) {
     vcd::HttpServer::Callbacks cb;
     cb.page = [&] { return page; };
     cb.onConnect = [&]() { wantCards = true; wantRecs = true; wantFile = true; wantSides = true; return std::vector<std::string>{stateJson(), fileJson()}; };
-    cb.onMessage = [&](const std::string& m) -> std::string {
+    cb.onMessage = [&](const std::string& m, bool local) -> std::string {
         JsonFlat j;
         if (!j.parse(m)) return "";
         const std::string cmd = j.str("cmd");
@@ -1123,6 +1044,8 @@ int main(int argc, char** argv) {
             // In automatic mode, "Record" records the side in progress the same way: automatic
             // name ("<base> A"…) and saved when the arm is raised.
             recCmds.push_back({cmd == "rec_start" ? (st.recAuto ? 4 : 1) : cmd == "rec_stop" ? 2 : 3, j.str(cmd == "rec_delete" ? "file" : "name")});
+        } else if (cmd == "studio") {   // "Advanced processing": opens VinylClean Studio
+            return std::string("{\"type\":\"studio\",\"ok\":") + (local && vcd::startStudio() ? "true}" : "false}");
         } else if (cmd == "file_cancel") {
             job.cancel = true;
         } else if (cmd == "file_clear") {
