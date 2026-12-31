@@ -542,14 +542,15 @@ done, listen to **Original / Cleaned** at the same position, then **Download**. 
 in normal quality. Everything stays on your computer.
 - **Maximum quality**: choose it before **Clean**. Several passes over the whole file, order-240 models, a small neural
   detector, analysis of what comes before and after each instant. Progress bar, time left, **Cancel**. Count about the duration of the music
-  on an ordinary PC (less with several cores). Long files at 96 kHz need a lot of memory (several GB). Sensitivity and
-  maximum click length apply; "fine repair" and "linked channels" only concern normal quality.
+  on an ordinary PC (less with several cores). Since 1.18.0 the memory needed stays small (well under 1 GB), whatever
+  the length of the file. Sensitivity and maximum click length apply; "fine repair" and "linked channels" only concern normal quality.
+- **Cleaning strength** (since 1.18.0): the current sensitivity of the page, or 1 (light) to 5 (strong) just for the files.
 - **What was removed**: tick the box to also get a "… (removed)" file to listen to.
 - **Several files or a whole folder**: select several files (or the folder button). They are cleaned one after the other
   and each one goes straight into the `cleaned` folder next to your recordings (`Music/vinylclean/cleaned`), named
   "… (clean)", never overwritten. **Cancel** stops everything.
 - Without the window: `vinylclean --clean INPUT_FOLDER OUTPUT_FOLDER [--fmt wav|flac]` cleans every WAV / FLAC file of
-  a folder (or `--clean IN.wav OUT.wav` for one file). Add `--quality max` for maximum quality, `--removed` for the
+  a folder (or `--clean IN.wav OUT.wav` for one file). Add `--sens 1` to `5` for the strength, `--quality max` for maximum quality, `--removed` for the
   file with what was taken out.
 
 **The window**: on Linux the page opens in a real window of the program (WebKitGTK, present on most desktops:
@@ -576,18 +577,21 @@ themselves (`.github/workflows/`).
 records) and measures the result. "Removed" = the click is no longer audible according to a simple masking model.
 Sensitivity 3, 48 kHz, tuning music:
 
-| | 1.16.0 real time | 1.17.0 real time | 1.16.0 max. quality | 1.17.0 max. quality |
+| | 1.17.0 real time | 1.18.0 real time | 1.17.0 max. quality | 1.18.0 max. quality |
 |---|---|---|---|---|
-| Audible clicks removed | 40.4 % | 44.7 % | 58.2 % | 68.7 % |
-| Crackle reduced by | 5.2 dB | 5.9 dB | 8.2 dB | 10.2 dB |
-| Spots worse than the input, per minute | 6.8 | 6.1 | 5.9 | 6.8 |
-| False detections on clean music, per minute | 6.6 | 4.2 | 7.5 | 4.7 |
-| *Music kept aside:* clicks removed | 40.2 % | 45.5 % | 49.5 % | 58.1 % |
-| *Music kept aside:* crackle reduced by | 4.9 dB | 5.2 dB | 6.0 dB | 7.2 dB |
+| Audible clicks removed | 44.7 % | 48.7 % | 68.7 % | 75.4 % |
+| Crackle reduced by | 5.9 dB | 7.4 dB | 10.2 dB | 11.6 dB |
+| Spots worse than the input, per minute | 6.1 | 3.8 | 6.8 | 6.6 |
+| False detections on clean music, per minute | 4.2 | 4.7 | 4.7 | 6.6 |
+| *Music kept aside:* clicks removed | 45.5 % | 50.2 % | 58.1 % | 67.4 % |
+| *Music kept aside:* crackle reduced by | 5.2 dB | 6.1 dB | 7.2 dB | 7.8 dB |
+| *Final set, measured only once:* clicks removed | 44.2 % | 52.9 % | 61.5 % | 72.0 % |
+| *Final set:* crackle reduced by | 6.7 dB | 7.8 dB | 9.3 dB | 10.5 dB |
+| *Final set:* false detections, per minute | 47.3 | 15.6 | 9.0 | 8.4 |
 
 **Maximum protection**: on 82 minutes of freely licensed music never used for tuning, not one sample of the clean music
-is changed (sensitivity 5). The price: the added defects are reduced by 1.3 dB only, against 5.1 dB in 1.16.0, which
-also touched the music in about 45 places per minute. Details: `bench/README.md`.
+is changed (sensitivity 5), and nothing changes outside the added defects. The price: those defects are reduced by 1.3 dB
+only. Details and weak points: `bench/README.md`.
 
 ```bash
 python3 bench/make_music.py /tmp/music
@@ -620,7 +624,7 @@ python3 bench/run.py --bin build/vc-file --music /tmp/music --lib my_clicks.npz 
 matched filter, and the forward + backward error), plus a band pre-detector that keeps large clicks out of the model
 estimation. Local dynamic threshold, isolation test, protection of attacks and periodic sounds (3 levels), two
 passes, a third detector for obvious big clicks (by their size), then the **fine repair** (reweighted LSAR
-interpolation, higher order for long clicks).
+interpolation, model of order 96 of the whole block since 1.18.0).
 
 **Decrackle**: the same engine with a "crackle" profile: repairs ≤ 0.5 ms with the fine repair.
 
@@ -628,14 +632,20 @@ interpolation, higher order for long clicks).
 units, a few microseconds) judges each event on 15 measurements of what surrounds it: more clicks found, fewer false
 detections, same load.
 
+**Close look** (since 1.18.0): a small convolutional network (5 800 weights) then looks at 3 to 6 ms around each suspect
+only. It drops false alarms and says exactly where the defect starts and ends, and how strong it is at each sample, so that
+the repair replaces less music. The time it needs was saved elsewhere (faster equation solver).
+
 **Maximum protection** (since 1.17.0): each repair must pass an evidence test (`core/evidence.*`): the event stands out of
 everything around it, the sound goes back to what it was, it does not come back like the pulses of an instrument, it is
 not the same in both channels, and what remains is ordinary music. Then only the samples where the correction clearly
 exceeds the uncertainty of the interpolation are changed.
 
-**Maximum quality** (computer only, since 1.17.0): a small convolutional network (18 000 weights, a few lines of C++, no
+**Maximum quality** (computer only, since 1.17.0): a small convolutional network (31 000 weights, a few lines of C++, no
 library) reads the errors of three order-240 models and gives, for each sample, the probability and the strength of a
-defect. It only detects: the repair is done by the autoregressive models. How it was trained: `bench/train/`.
+defect. It only detects: the repair is done by the autoregressive models. Since 1.18.0, **both channels are repaired
+together**: on most records the instruments are common to the two channels and the defects are not, so what the disc added
+shows up when the channels are compared. How the network was trained: `bench/train/`.
 
 **Anti-distortion**: groove velocity recovered through the exact inverse RIAA curve; ×2 oversampling (Kaiser-window
 half-band filter, with a second filter giving the exact, perfectly aligned derivative); tracing and tracking-error
@@ -651,7 +661,7 @@ variables.
 ## Project structure
 
 ```
-core/       DSP: ar, lsar, declick, decrackle (+ chain), maxclean (maximum quality), nndetect (its neural detector),
+core/       DSP: ar, lsar, declick, decrackle (+ chain), maxclean (maximum quality), nndetect (its neural detector), closelook (real time),
             evidence (maximum protection), antidist, riaa.h, presets.h
 tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, autosens.h, drift.h, levels.h, recorder.h,
             usbkey.h, syscheck.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h

@@ -561,15 +561,17 @@ son début). À la fin, écoute **Original / Nettoyé** au même endroit, puis *
 une minute en qualité normale. Tout reste sur ton ordinateur.
 - **Qualité maximale** : choisis-la avant **Nettoyer**. Plusieurs passes sur tout le fichier, modèles d'ordre 240, un
   petit détecteur neuronal, analyse de ce qui précède et de ce qui suit chaque instant. Barre de progression, temps restant, **Annuler**. Compte
-  à peu près la durée du morceau sur un PC courant (moins avec plusieurs cœurs). Il faut de la mémoire pour les longs
-  fichiers à 96 kHz (plusieurs Go). La « longueur max d'un clic » et la sensibilité sont respectées ; les réglages
+  à peu près la durée du morceau sur un PC courant (moins avec plusieurs cœurs). Depuis la 1.18.0, la mémoire utilisée
+  reste faible (bien moins d'1 Go), quelle que soit la longueur du fichier. La « longueur max d'un clic » et la sensibilité sont respectées ; les réglages
   « réparation fine » et « canaux liés » ne concernent que la qualité normale.
+- **Force du nettoyage** (depuis la 1.18.0) : la sensibilité actuelle de la page, ou de 1 (léger) à 5 (fort), seulement pour les
+  fichiers.
 - **Ce qui a été retiré** : coche la case pour obtenir en plus un fichier « … (removed) » à écouter.
 - **Plusieurs fichiers ou un dossier entier** : sélectionne plusieurs fichiers (ou le bouton du dossier). Ils sont nettoyés
   l'un après l'autre et chacun va directement dans le dossier `cleaned` à côté de tes enregistrements
   (`Musique/vinylclean/cleaned`), nommé « … (clean) », jamais écrasé. **Annuler** arrête tout.
 - Sans fenêtre : `vinylclean --clean DOSSIER_ENTRÉE DOSSIER_SORTIE [--fmt wav|flac]` nettoie tous les fichiers WAV / FLAC
-  d'un dossier (ou `--clean ENTRÉE.wav SORTIE.wav` pour un seul fichier). Ajouter `--quality max` pour la qualité
+  d'un dossier (ou `--clean ENTRÉE.wav SORTIE.wav` pour un seul fichier). Ajouter `--sens 1` à `5` pour la force, `--quality max` pour la qualité
   maximale, `--removed` pour le fichier de ce qui a été retiré.
 
 **La fenêtre** : sous Linux, la page s'ouvre dans une vraie fenêtre du programme (WebKitGTK, présent sur la plupart des
@@ -597,18 +599,21 @@ joints tout seuls (`.github/workflows/`).
 de disques) et mesure le résultat. « Enlevé » = le clic n'est plus audible selon un modèle simple de masquage.
 Sensibilité 3, 48 kHz, musiques de réglage :
 
-| | 1.16.0 temps réel | 1.17.0 temps réel | 1.16.0 Qualité max | 1.17.0 Qualité max |
+| | 1.17.0 temps réel | 1.18.0 temps réel | 1.17.0 Qualité max | 1.18.0 Qualité max |
 |---|---|---|---|---|
-| Clics audibles enlevés | 40,4 % | 44,7 % | 58,2 % | 68,7 % |
-| Craquement réduit de | 5,2 dB | 5,9 dB | 8,2 dB | 10,2 dB |
-| Endroits pires que l'entrée, par minute | 6,8 | 6,1 | 5,9 | 6,8 |
-| Fausses détections sur musique propre, par minute | 6,6 | 4,2 | 7,5 | 4,7 |
-| *Musiques mises de côté :* clics enlevés | 40,2 % | 45,5 % | 49,5 % | 58,1 % |
-| *Musiques mises de côté :* craquement réduit de | 4,9 dB | 5,2 dB | 6,0 dB | 7,2 dB |
+| Clics audibles enlevés | 44,7 % | 48,7 % | 68,7 % | 75,4 % |
+| Craquement réduit de | 5,9 dB | 7,4 dB | 10,2 dB | 11,6 dB |
+| Endroits pires que l'entrée, par minute | 6,1 | 3,8 | 6,8 | 6,6 |
+| Fausses détections sur musique propre, par minute | 4,2 | 4,7 | 4,7 | 6,6 |
+| *Musiques mises de côté :* clics enlevés | 45,5 % | 50,2 % | 58,1 % | 67,4 % |
+| *Musiques mises de côté :* craquement réduit de | 5,2 dB | 6,1 dB | 7,2 dB | 7,8 dB |
+| *Jeu final, mesuré une seule fois :* clics enlevés | 44,2 % | 52,9 % | 61,5 % | 72,0 % |
+| *Jeu final :* craquement réduit de | 6,7 dB | 7,8 dB | 9,3 dB | 10,5 dB |
+| *Jeu final :* fausses détections, par minute | 47,3 | 15,6 | 9,0 | 8,4 |
 
 **Protection maximale** : sur 82 minutes de musique libre jamais utilisée pour régler, aucun échantillon de la musique
-propre n'est modifié (sensibilité 5). Le prix : les défauts ajoutés ne sont réduits que de 1,3 dB, contre 5,1 dB en
-1.16.0, qui touchait aussi la musique à environ 45 endroits par minute. Détails : `bench/README.md`.
+propre n'est modifié (sensibilité 5), et rien ne change ailleurs que sur les défauts ajoutés. Le prix : ces défauts ne sont
+réduits que de 1,3 dB. Détails et points faibles : `bench/README.md`.
 
 ```bash
 python3 bench/make_music.py /tmp/musique
@@ -641,7 +646,7 @@ python3 bench/run.py --bin build/vc-file --music /tmp/musique --lib mes_clics.np
 filtre adapté, et l'erreur avant + arrière), plus un pré-détecteur par bandes qui écarte les gros clics de l'estimation
 du modèle. Seuil dynamique local, test d'isolement, protection des attaques et des sons périodiques (3 niveaux), deux
 passes, un troisième détecteur pour les gros clics évidents (par leur taille), puis la **réparation fine**
-(interpolation LSAR repondérée, ordre plus élevé pour les longs clics).
+(interpolation LSAR repondérée, modèle d'ordre 96 de tout le bloc depuis la 1.18.0).
 
 **Dé-crackle** : le même moteur en profil « craquements » : réparations ≤ 0,5 ms avec la réparation fine.
 
@@ -649,15 +654,22 @@ passes, un troisième détecteur pour les gros clics évidents (par leur taille)
 (12 neurones, quelques microsecondes) juge chaque événement sur 15 mesures de ce qui l'entoure : plus de clics trouvés,
 moins de fausses détections, même charge.
 
+**Regard de près** (depuis la 1.18.0) : un petit réseau convolutif (5 800 poids) regarde ensuite 3 à 6 ms autour de chaque
+suspect, et rien d'autre. Il écarte les fausses alertes et dit exactement où commence et finit le défaut, et sa force à
+chaque échantillon : la réparation remplace moins de musique. Le temps de calcul a été gagné ailleurs (résolution des
+équations plus rapide).
+
 **Protection maximale** (depuis la 1.17.0) : chaque réparation doit passer un test de certitude (`core/evidence.*`) :
 l'événement dépasse tout ce qui l'entoure, le son redevient ce qu'il était, il ne revient pas comme les impulsions d'un
 instrument, il n'est pas identique dans les deux canaux, et ce qui reste est de la musique ordinaire. Ensuite, seuls les
 échantillons où la correction dépasse nettement l'incertitude de l'interpolation sont modifiés.
 
-**Qualité maximale** (ordinateur seulement, depuis la 1.17.0) : un petit réseau de neurones convolutif (18 000 poids, quelques
+**Qualité maximale** (ordinateur seulement, depuis la 1.17.0) : un petit réseau de neurones convolutif (31 000 poids, quelques
 lignes de C++, aucune bibliothèque) lit les erreurs de trois modèles d'ordre 240 et donne, pour chaque échantillon, la
 probabilité et la force d'un défaut. Il ne fait que détecter : la réparation reste faite par les modèles autorégressifs.
-Son entraînement : `bench/train/`.
+Depuis la 1.18.0, **les deux canaux sont réparés ensemble** : sur la plupart des disques, les instruments sont communs à
+gauche et à droite, pas les défauts ; ce que le disque a ajouté ressort donc quand on compare les canaux. Son
+entraînement : `bench/train/`.
 
 **Anti-distorsion** : vitesse du sillon retrouvée par la courbe RIAA inverse exacte ; suréchantillonnage ×2 (filtre
 demi-bande à fenêtre de Kaiser, avec un second filtre qui donne la dérivée exacte, parfaitement alignée) ; termes de
@@ -675,7 +687,7 @@ La page web tourne dans un fil de priorité basse et passe ses réglages à l'au
 Le code (commentaires, messages, options) est en anglais ; la page de réglage est en anglais et en français.
 
 ```
-core/       DSP : ar, lsar, declick, decrackle (+ chaîne), maxclean (qualité maximale), nndetect (son détecteur neuronal),
+core/       DSP : ar, lsar, declick, decrackle (+ chaîne), maxclean (qualité maximale), nndetect (son détecteur neuronal), closelook (temps réel),
             evidence (protection maximale), antidist, riaa.h, presets.h
 tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, autosens.h, drift.h, levels.h, recorder.h,
             usbkey.h, syscheck.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h
