@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <new>
 #include <thread>
 #ifdef VC_DEV
 #include <cstdio>
@@ -45,7 +46,7 @@ struct Tune {
     int    em      = 3;       // iterations of the estimate
     double nu      = 0.2;
     double locMs   = 8;       // window of the local level
-    double padMs   = 0.04;
+    double padMs   = 0.02;
     double quant   = 1.4;     // level floor from the 90 % quantile (spiky music)
     double rep     = 0.6;     // a spike repeated periodically is music
     double onR     = 1.5;     // louder after than before: a note or drum onset
@@ -62,8 +63,8 @@ struct Tune {
     double evid     = 0.5;    // weight of the second opinion on the event (Evidence)
     double event    = 2.0;    // peak log-odds + weight × opinion needed
     double agree    = 1.6;    // … less when the real-time detector agrees
-    double nuV      = 0.5;    // confidence in the predicted strength
-    double betaN    = 2.0;    // fidelity to the recording
+    double nuV      = 0.25;    // confidence in the predicted strength
+    double betaN    = 2.8;    // fidelity to the recording
     int    emN      = 2;      // iterations after the first estimate
 };
 
@@ -240,7 +241,7 @@ struct Worker {
     void features(const Channel& ch, long f0, long f1, std::vector<float>* feat, std::vector<float>& level) {
         const long n = long(ch.n);
         const size_t N = size_t(f1 - f0);
-        for (int k = 0; k < NnDetector::kFeat; ++k) feat[k].assign(N, 0.f);
+        for (int k = 0; k < NnDetector::kFeat; ++k) feat[k].assign(N, k == 11 ? -2.f : 0.f);
         level.assign(N, 1.f);
         for (long b0 = f0; b0 < f1; b0 += B) {
             if (tick) tick();
@@ -273,6 +274,78 @@ struct Worker {
                 feat[7][q] = std::log(feat[7][q] + 1.f);
                 feat[8][q] = 0.25f * std::log(sl / 1e-4f);
                 for (int k = 0; k < 3; ++k) feat[k][q] = squash(feat[k][q]);
+            }
+        }
+    }
+
+    // Rotation that makes the prediction errors of two channels uncorrelated: V[channel][rotated].
+    struct Turn { double v[2][2] = {{1, 0}, {0, 1}}; };
+    Turn decorrelate(const std::vector<double>& ea, const std::vector<double>& eb, double cap, const char* ok) {
+        double aa = 0, bb = 0, ab = 0;
+        for (size_t i = 0; i < ea.size(); ++i) if ((!ok || ok[i]) && std::fabs(ea[i]) < cap && std::fabs(eb[i]) < cap) { aa += ea[i] * ea[i]; bb += eb[i] * eb[i]; ab += ea[i] * eb[i]; }
+        const double th = 0.5 * std::atan2(2 * ab, aa - bb);
+        Turn u;
+        u.v[0][0] = std::cos(th); u.v[0][1] = -std::sin(th); u.v[1][0] = std::sin(th); u.v[1][1] = std::cos(th);
+        return u;
+    }
+
+    // What the two channels say together (inputs 9 to 11, original work): in the
+    // direction where the music is weakest (the side signal when it is in the middle),
+    // the defects of one channel stand out. feat[9]: interpolation error there, in
+    // units of its level, with the sign it has in this channel; feat[10]: how spiky
+    // that signal is; feat[11]: how much better than this channel alone it shows them.
+    Channel turned_;
+    void together(const Channel& a_, const Channel& b_, long f0, long f1, std::vector<float>* fa, std::vector<float>* fb, const std::vector<float>& la, const std::vector<float>& lb) {
+        const long n = long(a_.n);
+        std::vector<double> ea, eb;
+        std::vector<float> z, sl, q9;
+        for (long b0 = f0; b0 < f1; b0 += B) {
+            if (cancel && cancel->load()) return;
+            const long b1 = std::min<long>(b0 + B, f1), w0 = std::max<long>(0, b0 - C / 2), w1 = std::min<long>(n, b1 + C / 2);
+            const int N = int(w1 - w0);
+            if (b1 <= 0 || b0 >= n || N < 3 * p) continue;
+            const float *sa = &a_.s[size_t(w0)], *sb = &b_.s[size_t(w0)];
+            const auto errors = [&](const float* x, std::vector<double>& e_) {
+                cfr.resize(size_t(p + 1));
+                for (int k = 0; k <= p; ++k) cfr[size_t(p - k)] = float(c[0][size_t(k)]);
+                e_.resize(size_t(N - p));
+                for (int i = 0; i < N - p; ++i) e_[size_t(i)] = dot(cfr.data(), x + i, p + 1);
+                abs_.resize(e_.size());
+                for (size_t i = 0; i < e_.size(); ++i) abs_[i] = float(std::fabs(e_[i]));
+                std::nth_element(abs_.begin(), abs_.begin() + long(abs_.size() / 2), abs_.end());
+                return std::max(1.4826 * abs_[abs_.size() / 2], 1e-7);
+            };
+            model2(sa, sb, 1, 0, N, c[0]);
+            const double ga = errors(sa, ea);
+            model2(sa, sb, 0, 1, N, c[0]);
+            const double gb = errors(sb, eb);
+            const Turn u = decorrelate(ea, eb, 6 * std::max(ga, gb), nullptr);
+            // Weakest direction, as a small recording of its own.
+            const long t0 = b0 - loc - p, t1 = b1 + loc + p;
+            turned_.n = size_t(t1 - t0);
+            turned_.s.resize(turned_.n);
+            turned_.y.resize(turned_.n);
+            const float va = float(u.v[0][1]), vb = float(u.v[1][1]);
+            for (long t_ = t0; t_ < t1; ++t_) {
+                const bool in = t_ >= 0 && t_ < n;
+                turned_.s[size_t(t_ - t0)] = in ? va * a_.s[size_t(t_)] + vb * b_.s[size_t(t_)] : 0.f;
+                turned_.y[size_t(t_ - t0)] = in ? va * a_.y[size_t(t_)] + vb * b_.y[size_t(t_)] : 0.f;
+            }
+            model2(sa, sb, va, vb, N, c[0]);
+            const size_t Lb = size_t(b1 - b0);
+            z.resize(Lb); sl.resize(Lb); q9.resize(Lb);
+            loo(turned_, c[0], b0 - t0, b1 - t0, z.data(), sl.data(), q9.data());
+            for (size_t i = 0; i < Lb; ++i) {
+                const long t_ = b0 + long(i);
+                if (t_ < 0 || t_ >= n) continue;
+                const size_t q = size_t(t_ - f0);
+                for (int k = 0; k < 2; ++k) {
+                    std::vector<float>* f_ = k ? fb : fa;
+                    const float v_ = k ? vb : va, own = (k ? lb : la)[q];
+                    f_[9][q] = squash(v_ < 0 ? -z[i] : z[i]);
+                    f_[10][q] = std::log(q9[i] + 1.f);
+                    f_[11][q] = 0.5f * std::clamp(std::log(std::max(own * std::fabs(v_) / sl[i], 1e-6f)), -4.f, 8.f);
+                }
             }
         }
     }
@@ -509,14 +582,16 @@ struct Worker {
         const int M = NnDetector::margin();
         const long f0 = from - M, f1 = to + M;
         for (int c_ = 0; c_ < nch; ++c_) features(chs[size_t(c_)], f0, f1, feat[c_], level[c_]);
+        if (nch == 2) together(chs[0], chs[1], f0, f1, feat[0], feat[1], level[0], level[1]);
         if (cancel && cancel->load()) return;
         const int N = int(f1 - f0);
         logit.assign(size_t(N), 0.f);
         logv.assign(size_t(N), 0.f);
         for (int c_ = 0; c_ < nch; ++c_) {
             Channel& ch = chs[size_t(c_)];
-            const float *own[NnDetector::kFeat], *oth[NnDetector::kFeat];
-            for (int k = 0; k < NnDetector::kFeat; ++k) { own[k] = feat[c_][k].data(); oth[k] = feat[nch == 2 ? 1 - c_ : c_][k].data(); }
+            const float *own[NnDetector::kFeat], *oth[NnDetector::kOther];
+            for (int k = 0; k < NnDetector::kFeat; ++k) own[k] = feat[c_][k].data();
+            for (int k = 0; k < NnDetector::kOther; ++k) oth[k] = feat[nch == 2 ? 1 - c_ : c_][k].data();
             net.run(own, oth, N, logit.data(), logv.data());
             const float on = float(t.on), ext = float(t.ext);
             const int L = int(to - from);
@@ -569,6 +644,178 @@ struct Worker {
         }
     }
 
+    // Both channels solved together (original work, 1.18.0). Most records carry
+    // instruments common to both channels: once the two channels are rotated so that
+    // their prediction errors are uncorrelated (mid and side, for instance, when the
+    // music is in the middle), one of the two rotated signals is weak and very
+    // predictable, and what a defect added to one channel shows there almost alone.
+    //   music (rotated) q = AR process of level σq, defect on channel c = noise of
+    //   power v: the estimate minimises Σq |errors q|² / σq² + Σ (y − s)² / v.
+    // Used where it describes the music better than two separate channels.
+    std::vector<double> A_, Li_, bJ_, xJ_, rcq_, ctxQ_, ekQ_;
+    std::vector<int> who_;
+    double levelOf(const std::vector<double>& e, const std::vector<char>& ok) {
+        abs_.clear();
+        for (size_t i = 0; i < e.size(); ++i) if (ok[i]) abs_.push_back(float(std::fabs(e[i])));
+        if (abs_.size() < 64) return 0.0;
+        std::nth_element(abs_.begin(), abs_.begin() + long(abs_.size() / 2), abs_.end());
+        return std::max(1.4826 * abs_[abs_.size() / 2], 1e-7);
+    }
+    // Model of ga·x1 + gb·x2 (N samples), as a prediction-error filter.
+    void model2(const float* x1, const float* x2, double ga, double gb, int N, std::vector<double>& out) {
+        xw.resize(size_t(N));
+        const int ramp = std::max(8, N / 8);
+        for (int i = 0; i < N; ++i) {
+            const int m = std::min(i, N - 1 - i);
+            const float w = m >= ramp ? 1.f : 0.5f - 0.5f * std::cos(3.14159265f * (float(m) + 0.5f) / float(ramp));
+            xw[size_t(i)] = float(ga * x1[i] + gb * x2[i]) * w;
+        }
+        autocorrelation(xw.data(), N, p, r.data());
+        r[0] += 1e-12 * N;
+        levinson(r.data(), p, a.data(), tmp.data());
+        out.resize(size_t(p + 1));
+        out[0] = 1.0;
+        for (int k = 0; k < p; ++k) out[size_t(k + 1)] = -a[size_t(k)];
+    }
+
+    // Cluster [g0, g1) of both channels. false: nothing done (channels to be repaired one by one).
+    bool repairTogether(Channel& L_, Channel& R_, long g0, long g1) {
+        Channel* ch[2] = {&L_, &R_};
+        const long n = long(L_.n), w0 = std::max<long>(0, g0 - C / 2), w1 = std::min<long>(n, g1 + C / 2);
+        const int N = int(w1 - w0), G = int(g1 - g0);
+        if (N < 3 * p || g0 < p || g1 + p > n) return false;
+        who_.clear();
+        for (int c_ = 0; c_ < 2; ++c_) for (int j = 0; j < G; ++j) if (ch[c_]->flag[size_t(g0 + j)]) who_.push_back(c_ * G + j);
+        const int m = int(who_.size());
+        if (m == 0 || m > 700) return false;
+        // 1. Channels as they are, then rotated.
+        const float* sig_[2] = {&L_.s[size_t(w0)], &R_.s[size_t(w0)]};
+        std::vector<char> ok(size_t(N - p), 1);
+        for (int t_ = p; t_ < N; ++t_) if (L_.flag[size_t(w0 + t_)] || R_.flag[size_t(w0 + t_)]) ok[size_t(t_ - p)] = 0;
+        std::vector<double> cq[2], er[2];
+        const auto errors = [&](const std::vector<double>& c_, double ga, double gb, std::vector<double>& e_) {
+            std::vector<float> rev(size_t(p + 1)), x(static_cast<size_t>(N));
+            for (int k = 0; k <= p; ++k) rev[size_t(p - k)] = float(c_[size_t(k)]);
+            for (int i = 0; i < N; ++i) x[size_t(i)] = float(ga * sig_[0][i] + gb * sig_[1][i]);
+            e_.resize(size_t(N - p));
+            for (int i = 0; i < N - p; ++i) e_[size_t(i)] = dot(rev.data(), &x[size_t(i)], p + 1);
+        };
+        double sg[2];
+        for (int q = 0; q < 2; ++q) {
+            model2(sig_[0], sig_[1], q == 0, q == 1, N, cq[q]);
+            errors(cq[q], q == 0, q == 1, er[q]);
+            sg[q] = levelOf(er[q], ok);
+            if (!(sg[q] > 0)) return false;
+        }
+        const Turn turn = decorrelate(er[0], er[1], 6 * std::max(sg[0], sg[1]), ok.data());
+        const auto& V = turn.v;
+        double sq[2];
+        for (int q = 0; q < 2; ++q) {
+            model2(sig_[0], sig_[1], V[0][q], V[1][q], N, cq[q]);
+            errors(cq[q], V[0][q], V[1][q], er[q]);
+            sq[q] = levelOf(er[q], ok);
+            if (!(sq[q] > 0)) return false;
+        }
+        if (!(std::log(sq[0]) + std::log(sq[1]) < std::log(sg[0]) + std::log(sg[1]) - 0.02)) return false;
+        // (Mono record: the difference of the channels is almost nothing. Its weight stays
+        // within what double precision can hold next to the other one.)
+        const double floor_ = 1e-3 * std::max(sq[0], sq[1]);
+        for (double& v : sq) v = std::max(v, floor_);
+        // 2. Normal equations of the flagged samples.
+        A_.assign(size_t(m) * size_t(m), 0.0);
+        bJ_.assign(size_t(m), 0.0);
+        rcq_.resize(size_t(p + 1));
+        ctxQ_.resize(size_t(G + 2 * p));
+        ekQ_.resize(size_t(G + p));
+        std::vector<double> rev(size_t(p + 1));
+        for (int q = 0; q < 2; ++q) {
+            const double g = 1.0 / (sq[q] * sq[q]);
+            const double* c_ = cq[q].data();
+            for (int k = 0; k <= p; ++k) { rcq_[size_t(k)] = g * dot(c_, c_ + k, p + 1 - k); rev[size_t(p - k)] = c_[k]; }
+            for (int j = 0; j < G + 2 * p; ++j) {
+                const size_t t_ = size_t(g0 - p + j);
+                const bool in = j >= p && j < p + G;
+                ctxQ_[size_t(j)] = (in && L_.flag[t_] ? 0.0 : V[0][q] * L_.s[t_]) + (in && R_.flag[t_] ? 0.0 : V[1][q] * R_.s[t_]);
+            }
+            for (int j = 0; j < G + p; ++j) ekQ_[size_t(j)] = dot(rev.data(), &ctxQ_[size_t(j)], p + 1);
+            for (int i = 0; i < m; ++i) {
+                const int ci = who_[size_t(i)] / G, ti = who_[size_t(i)] % G;
+                bJ_[size_t(i)] -= g * V[ci][q] * dot(c_, &ekQ_[size_t(ti)], p + 1);
+                for (int j = 0; j <= i; ++j) {
+                    const int cj = who_[size_t(j)] / G, d_ = std::abs(ti - who_[size_t(j)] % G);
+                    if (d_ <= p) A_[size_t(i) * size_t(m) + size_t(j)] += V[ci][q] * V[cj][q] * rcq_[size_t(d_)];
+                }
+            }
+        }
+        // 3. Estimates: the expected power of the defects, then what was really removed.
+        Li_.resize(A_.size());
+        xJ_.resize(size_t(m));
+        std::vector<double> pw(static_cast<size_t>(m)), po(size_t(m), 0.0), cur(static_cast<size_t>(m)), inv;
+        const int pad = std::max(1, roundi(t.padMs * 1e-3 * fs));
+        for (int it = 0; it < 1 + t.emN; ++it) {
+            for (int i = 0; i < m; ++i) {
+                const Channel& h = *ch[who_[size_t(i)] / G];
+                const long t_ = g0 + who_[size_t(i)] % G;
+                double v = 0;
+                for (long k = std::max<long>(0, t_ - pad); k <= std::min<long>(n - 1, t_ + pad); ++k) v = std::max(v, double(h.var[size_t(k)]));
+                if (it > 0) { const double r_ = double(h.y[size_t(t_)]) - cur[size_t(i)]; v = (t.nuV * v + r_ * r_ + po[size_t(i)]) / (t.nuV + 1.0); }
+                pw[size_t(i)] = t.betaN / std::max(v, 1e-14);
+            }
+            // Cholesky, two triangular solutions.
+            for (int i = 0; i < m; ++i) {
+                double* li = &Li_[size_t(i) * size_t(m)];
+                for (int j = 0; j < i; ++j) { const double* lj = &Li_[size_t(j) * size_t(m)]; li[j] = (A_[size_t(i) * size_t(m) + size_t(j)] - dot(li, lj, j)) / lj[j]; }
+                // (no other loading than the weight of the recording: it would pull the music towards 0)
+                const double d_ = A_[size_t(i) * size_t(m) + size_t(i)] + pw[size_t(i)] - dot(li, li, i);
+                if (!(d_ > 0)) return it > 0;
+                li[i] = std::sqrt(d_);
+            }
+            for (int i = 0; i < m; ++i) {
+                const Channel& h = *ch[who_[size_t(i)] / G];
+                const double* li = &Li_[size_t(i) * size_t(m)];
+                xJ_[size_t(i)] = (bJ_[size_t(i)] + pw[size_t(i)] * h.y[size_t(g0 + who_[size_t(i)] % G)] - dot(li, xJ_.data(), i)) / li[i];
+            }
+            for (int i = m - 1; i >= 0; --i) {
+                const double* li = &Li_[size_t(i) * size_t(m)];
+                const double u = xJ_[size_t(i)] /= li[i];
+                for (int j = 0; j < i; ++j) xJ_[size_t(j)] -= li[j] * u;
+            }
+            for (double v : xJ_) if (!std::isfinite(v)) return it > 0;
+            cur = xJ_;
+            for (int i = 0; i < m; ++i) ch[who_[size_t(i)] / G]->s[size_t(g0 + who_[size_t(i)] % G)] = float(cur[size_t(i)]);
+            if (it == t.emN) break;
+            // Diagonal of the inverse: what the estimate does not know (columns of L⁻¹).
+            inv.assign(size_t(m) * size_t(m), 0.0);   // inv[j·m + i] = (L⁻¹)[i][j]
+            for (int j = 0; j < m; ++j) {
+                double* cj = &inv[size_t(j) * size_t(m)];
+                double s2 = 0;
+                for (int i = j; i < m; ++i) {
+                    const double* li = &Li_[size_t(i) * size_t(m)];
+                    cj[i] = ((i == j ? 1.0 : 0.0) - dot(li + j, cj + j, i - j)) / li[i];
+                    s2 += cj[i] * cj[i];
+                }
+                po[size_t(j)] = s2;
+            }
+        }
+        return true;
+    }
+
+    // Repairs of both channels, cluster by cluster, over [from, to).
+    void repairPair(Channel& a_ch, Channel& b_ch, long from, long to) {
+        const long n = long(a_ch.n);
+        const auto hit = [&](long q) { return a_ch.flag[size_t(q)] || b_ch.flag[size_t(q)]; };
+        long i = from, said = from;
+        while (i < to) {
+            if (i - said >= B) { said = i; if (tick) tick(); if (cancel && cancel->load()) return; }
+            if (!hit(i)) { ++i; continue; }
+            long e_ = i, last = i;
+            while (e_ < n && e_ - last <= p / 2 && e_ - i < maxLen + p) { if (hit(e_)) last = e_; ++e_; }
+            const long g1 = last + 1;
+            if (!repairTogether(a_ch, b_ch, i, g1)) { repair(a_ch, i, g1); repair(b_ch, i, g1); }
+            i = g1;
+        }
+    }
+
     void repairRange(Channel& ch, long from, long to) {
         for (long b0 = from; b0 < to; b0 += B) {
             if (tick) tick();
@@ -603,6 +850,7 @@ bool dumpInputs(const std::vector<Channel>& C, const Tune& t, double fs, int max
     w.prepare(fs, maxLen);
     std::vector<std::vector<float>> fe(C.size() * F), lv(C.size());
     for (size_t c = 0; c < C.size(); ++c) w.features(C[c], 0, long(C[c].n), &fe[c * F], lv[c]);
+    if (C.size() == 2) w.together(C[0], C[1], 0, long(C[0].n), &fe[0], &fe[size_t(F)], lv[0], lv[1]);
     for (size_t i = 0; i < C[0].n; ++i)
         for (size_t c = 0; c < C.size(); ++c) {
             for (int j = 0; j < F; ++j) std::fwrite(&fe[c * F + size_t(j)][i], 4, 1, g);
@@ -610,6 +858,22 @@ bool dumpInputs(const std::vector<Channel>& C, const Tune& t, double fs, int max
         }
     std::fclose(g);
     return true;
+}
+
+// Measuring tool: replaces the detections by the defects themselves (file
+// VC_ORACLE: 32-bit floats, interleaved), to know what the repair alone can do.
+void oracle(std::vector<Channel>& C, int nch) {
+    const char* f = std::getenv("VC_ORACLE");
+    FILE* g = f ? std::fopen(f, "rb") : nullptr;
+    if (!g) return;
+    std::vector<float> v(C[0].n * size_t(nch));
+    if (std::fread(v.data(), 4, v.size(), g) == v.size())
+        for (int c = 0; c < nch; ++c) for (size_t i = 0; i < C[size_t(c)].n; ++i) {
+            const float d = v[i * size_t(nch) + size_t(c)];
+            C[size_t(c)].flag[i] = std::fabs(d) > 1e-4f;
+            C[size_t(c)].var[i] = d * d;
+        }
+    std::fclose(g);
 }
 #endif
 
@@ -663,7 +927,13 @@ bool maxClean(std::vector<float>& x, int nch, double fs, const ChainParams& prm,
         t.event += 3.0 * shift;
         const int prot = std::clamp(prm.declick.protect, 0, 2);
         if (prot == 0 || !prm.declick.pitchProtect) { t.rep = t.onR = 0; t.evid = 0; t.on -= 1.4; }
-        if (prot == 2) { t.scale *= 1.3; t.strict = true; }
+        if (prot == 2) {
+            t.scale *= 1.3;
+            t.strict = true;
+            // Only the heart of the surest defects (measured: nothing touched next to them).
+            t.on += 4.0;
+            t.ext += 5.4;
+        }
         std::vector<Channel> C(nch);
         {
             // 1. Real-time chain: first set of detections, with its protections.
@@ -706,7 +976,9 @@ bool maxClean(std::vector<float>& x, int nch, double fs, const ChainParams& prm,
         const size_t nChunks = (frames + chunk - 1) / chunk;
         const auto run = [&](size_t jobs, double rate, const std::function<void(Worker&, size_t)>& fn, double p0, double p1) {
             std::atomic<size_t> next{0}, done{0};
+            std::atomic<bool> noMemory{false};
             auto job = [&](bool report) {
+              try {
                 DenormalGuard noDenormals;
                 Worker w;
                 w.t = t;
@@ -721,11 +993,13 @@ bool maxClean(std::vector<float>& x, int nch, double fs, const ChainParams& prm,
                     done.fetch_add(1);
                     if (report && progress) say();
                 }
+              } catch (const std::bad_alloc&) { noMemory = true; }   // (never out of a thread: the program would end)
             };
             std::vector<std::thread> pool;
             for (int i = 1; i < nth; ++i) pool.emplace_back(job, false);
             job(true);
             for (auto& th : pool) th.join();
+            if (noMemory) throw std::bad_alloc();
         };
         const auto range = [&](size_t i) { return std::pair<long, long>(long(i * chunk), long(std::min(frames, (i + 1) * chunk))); };
         if (t.nn) {
@@ -763,11 +1037,20 @@ bool maxClean(std::vector<float>& x, int nch, double fs, const ChainParams& prm,
                     for (size_t i = 0; i < l.n; ++i) if (l.flag[i])
                         for (long j = long(i) * q - (q - 1); j <= long(i) * q + q - 1; ++j) if (j >= 0 && j < long(frames)) { h.flag[size_t(j)] = 1; h.var[size_t(j)] = std::max(h.var[size_t(j)], l.var[i]); }
                 }
+#ifdef VC_DEV
+                oracle(C, nch);
+#endif
                 if (t.strict && pass == t.nnPasses - 1)
                     run(nChunks * nch, fs, [&](Worker& w, size_t i) { const auto r = range(i / nch); w.onlyCertain(C[i % nch], r.first, r.second, 0.f); }, u0 + 0.6 * (u1 - u0), u0 + 0.6 * (u1 - u0));
                 for (auto& h : C) for (size_t i = 0; i < frames; ++i) if (!h.flag[i]) h.s[i] = h.y[i];
+                const bool pair = nch == 2 && !t.strict;
+                const size_t each = pair ? 1 : size_t(nch);
                 for (int par = 0; par < 2 && !stopped(); ++par)
-                    run(((nChunks + 1 - par) / 2) * nch, fs, [&](Worker& w, size_t i) { const auto r = range(2 * (i / nch) + par); w.repairRange(C[i % nch], r.first, r.second); },
+                    run(((nChunks + 1 - par) / 2) * each, fs, [&](Worker& w, size_t i) {
+                            const auto r = range(2 * (i / each) + par);
+                            if (pair) w.repairPair(C[0], C[1], r.first, r.second);
+                            else w.repairRange(C[i % each], r.first, r.second);
+                        },
                         u0 + (0.6 + 0.2 * par) * (u1 - u0), u0 + (0.8 + 0.2 * par) * (u1 - u0));
             }
         } else {

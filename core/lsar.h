@@ -32,8 +32,17 @@ public:
     // system of the last successful solve.
     void inverseDiag(int len, int p, double* out);
 
+    // Several solutions of the same gap with other weights: prepareGap() once (the
+    // part that depends on the model and on the known samples), then solveGap().
+    bool prepareGap(const float* x, int start, int len, const double* c, int p);
+    // Result in x[start …]. prior / lam: as above (null: plain interpolation).
+    bool solveGap(float* x, int start, const float* prior, const double* lam, double lambda = 0.0);
+    // Multiply-adds of one gap: preparation + n solutions (posterior: with inverseDiag).
+    static double cost(int len, int p, int n, bool posterior);
+
 private:
-    std::vector<double> inv_;
+    std::vector<double> inv_, b0_, cr_;
+    int len_ = 0, p_ = 0;
     bool solveImpl(float* x, int start, int len, const double* c, int p, const float* prior, double lambda, const double* lam);
     int maxGap_ = 0, maxOrder_ = 0;
     std::vector<double> rc_;   // autocorrelation of filter c

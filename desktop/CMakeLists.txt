@@ -5,7 +5,7 @@
 #   Windows:  same with -DCMAKE_TOOLCHAIN_FILE=desktop/packaging/mingw-w64.cmake (cross-compilation from Linux)
 #   See desktop/build.sh, which does everything (libFLAC included).
 cmake_minimum_required(VERSION 3.16)
-project(vinylclean_desktop VERSION 1.17.0 LANGUAGES C CXX)
+project(vinylclean_desktop VERSION 1.18.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,7 +31,7 @@ configure_file(${ROOT}/tools/index_html.h.in ${CMAKE_BINARY_DIR}/index_html.h @O
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/extra_html.h.in ${CMAKE_BINARY_DIR}/extra_html.h @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ROOT}/web/index.html ${CMAKE_CURRENT_SOURCE_DIR}/extra.html)
 
-add_library(vcdsp STATIC ${ROOT}/core/ar.cpp ${ROOT}/core/lsar.cpp ${ROOT}/core/declick.cpp ${ROOT}/core/decrackle.cpp ${ROOT}/core/antidist.cpp ${ROOT}/core/maxclean.cpp ${ROOT}/core/nndetect.cpp ${ROOT}/core/evidence.cpp)
+add_library(vcdsp STATIC ${ROOT}/core/ar.cpp ${ROOT}/core/lsar.cpp ${ROOT}/core/declick.cpp ${ROOT}/core/decrackle.cpp ${ROOT}/core/antidist.cpp ${ROOT}/core/maxclean.cpp ${ROOT}/core/nndetect.cpp ${ROOT}/core/evidence.cpp ${ROOT}/core/closelook.cpp)
 target_include_directories(vcdsp PUBLIC ${ROOT}/core)
 target_compile_options(vcdsp PRIVATE ${DSP_FLAGS})
 target_compile_definitions(vcdsp PUBLIC _USE_MATH_DEFINES)

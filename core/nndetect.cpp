@@ -7,6 +7,7 @@
 namespace vc {
 
 namespace {
+constexpr int kIn = NnDetector::kFeat + NnDetector::kOther;
 constexpr int C = nnw::kWidth, K1 = nnw::kFirst, L = nnw::kLayers;
 
 int half() {
@@ -23,63 +24,70 @@ inline void axpy(float* __restrict y, const float* __restrict x, float w, int n)
 int NnDetector::margin() { return half(); }
 
 void NnDetector::run(const float* const* own, const float* const* other, int n, float* logit, float* logv) {
-    // Worked by stretches small enough for the processor cache.
-    constexpr int kStep = 1024;
+    // Worked as a stream, by short stretches that fit in the processor cache: each
+    // layer keeps the last 2·d values it received, so nothing is computed twice.
+    constexpr int kStep = 512;
     const int M = half();
-    const int W = kStep + 2 * M;
-    h_.resize(size_t(C) * W);
-    t_.resize(size_t(C) * W);
-    std::vector<float> in;
-    in.resize(size_t(W));
-    for (int s0 = 0; s0 < n; s0 += kStep) {
-        const int s1 = std::min(n, s0 + kStep), a = s0 - M, len = s1 - s0 + 2 * M;
+    const int W1 = K1 - 1 + kStep;
+    in_.assign(size_t(kIn) * W1, 0.f);
+    t_.resize(size_t(C) * kStep);
+    out_.resize(size_t(C) * kStep);
+    size_t need = 0;
+    for (int l = 0; l < L; ++l) need += size_t(C) * (2 * nnw::kDilation[l] + kStep);
+    h_.assign(need, 0.f);
+    // Input position a (outside [0, n): 0) gives output position a − M.
+    for (int a = -M; a < n + M; a += kStep) {
+        const int m = std::min(kStep, n + M - a);
         const float* w = nnw::kWeights;
         // First layer.
-        for (int o = 0; o < C; ++o) std::fill_n(&h_[size_t(o) * W], len, 0.f);
-        for (int i = 0; i < 2 * kFeat; ++i) {
+        for (int o = 0; o < C; ++o) std::fill_n(&out_[size_t(o) * kStep], m, 0.f);
+        for (int i = 0; i < kIn; ++i) {
             const float* src = i < kFeat ? own[i] : other[i - kFeat];
-            for (int t = 0; t < len; ++t) { const int q = a + t; in[size_t(t)] = (q >= 0 && q < n) ? src[q] : 0.f; }
+            float* x = &in_[size_t(i) * W1];
+            for (int t = 0; t < m; ++t) { const int q = a + t; x[K1 - 1 + t] = (q >= 0 && q < n) ? src[q] : 0.f; }
             for (int o = 0; o < C; ++o)
-                for (int k = 0; k < K1; ++k)
-                    axpy(&h_[size_t(o) * W + K1 / 2], in.data() + k, w[(o * 2 * kFeat + i) * K1 + k], len - K1 + 1);
+                for (int k = 0; k < K1; ++k) axpy(&out_[size_t(o) * kStep], x + k, w[(o * kIn + i) * K1 + k], m);
+            std::memmove(x, x + m, sizeof(float) * (K1 - 1));
         }
-        w += C * 2 * kFeat * K1;
+        w += C * kIn * K1;
         for (int o = 0; o < C; ++o) {
-            float* h = &h_[size_t(o) * W];
-            for (int t = 0; t < len; ++t) h[t] = std::max(0.f, h[t] + w[o]);
+            float* y = &out_[size_t(o) * kStep];
+            for (int t = 0; t < m; ++t) y[t] = std::max(0.f, y[t] + w[o]);
         }
         w += C;
         // Dilated residual layers.
-        int lo = K1 / 2;
+        float* buf = h_.data();
         for (int l = 0; l < L; ++l) {
-            const int d = nnw::kDilation[l];
-            lo += d;
-            const int m = len - 2 * lo;
+            const int d = nnw::kDilation[l], Wl = 2 * d + kStep;
+            for (int i = 0; i < C; ++i) std::memcpy(buf + size_t(i) * Wl + 2 * d, &out_[size_t(i) * kStep], sizeof(float) * size_t(m));
             for (int o = 0; o < C; ++o) {
-                float* y = &t_[size_t(o) * W + lo];
+                float* __restrict y = &t_[size_t(o) * kStep];
                 std::fill_n(y, m, w[C * C * 3 + o]);
                 for (int i = 0; i < C; ++i) {
-                    const float* x = &h_[size_t(i) * W + lo];
+                    const float* __restrict x = buf + size_t(i) * Wl;
                     const float* c = &w[(o * C + i) * 3];
                     const float c0 = c[0], c1 = c[1], c2 = c[2];
-                    const float* __restrict xm = x - d;
-                    const float* __restrict xp = x + d;
-                    float* __restrict yy = y;
-                    for (int t = 0; t < m; ++t) yy[t] += c0 * xm[t] + c1 * x[t] + c2 * xp[t];
+                    for (int t = 0; t < m; ++t) y[t] += c0 * x[t] + c1 * x[t + d] + c2 * x[t + 2 * d];
                 }
             }
             for (int o = 0; o < C; ++o) {
-                float* h = &h_[size_t(o) * W + lo];
-                const float* y = &t_[size_t(o) * W + lo];
-                for (int t = 0; t < m; ++t) h[t] += std::max(0.f, y[t]);
+                float* __restrict y = &out_[size_t(o) * kStep];
+                const float* __restrict x = buf + size_t(o) * Wl + d;
+                const float* __restrict v = &t_[size_t(o) * kStep];
+                for (int t = 0; t < m; ++t) y[t] = x[t] + std::max(0.f, v[t]);
             }
+            for (int i = 0; i < C; ++i) std::memmove(buf + size_t(i) * Wl, buf + size_t(i) * Wl + m, sizeof(float) * size_t(2 * d));
+            buf += size_t(C) * Wl;
             w += C * C * 3 + C;
         }
-        // Output.
+        // Output: positions a − M + [0, m), of which those in [0, n) are wanted.
+        const int p0 = a - M, t0 = std::max(0, -p0), t1 = std::min(m, n - p0);
         for (int o = 0; o < 2; ++o) {
-            float* y = (o ? logv : logit) + s0;
-            std::fill_n(y, s1 - s0, w[C]);
-            for (int i = 0; i < C; ++i) axpy(y, &h_[size_t(i) * W + M], w[i], s1 - s0);
+            if (t1 > t0) {
+                float* y = (o ? logv : logit) + p0;
+                std::fill(y + t0, y + t1, w[C]);
+                for (int i = 0; i < C; ++i) axpy(y + t0, &out_[size_t(i) * kStep + t0], w[i], t1 - t0);
+            }
             w += C + 1;
         }
     }

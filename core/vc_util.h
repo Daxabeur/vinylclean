@@ -72,6 +72,36 @@ inline float dot(const float* a, const float* b, int n) {
     return (s0 + s1) + (s2 + s3);
 }
 
+// Filter: y[t] = Σ_k c[k]·x[t + k] for t in [0, n), k in [0, taps). Eight outputs at a
+// time: far fewer operations than one dot product per output.
+inline void fir(const float* __restrict c, const float* __restrict x, int taps, float* __restrict y, int n) {
+    int t = 0;
+    for (; t + 8 <= n; t += 8) {
+        float s[8] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+        for (int k = 0; k < taps; ++k) {
+            const float q = c[k];
+            const float* __restrict v = x + t + k;
+            for (int j = 0; j < 8; ++j) s[j] += q * v[j];
+        }
+        for (int j = 0; j < 8; ++j) y[t + j] = s[j];
+    }
+    for (; t < n; ++t) y[t] = dot(c, x + t, taps);
+}
+
+// The dot product in double precision.
+inline double dot(const double* a, const double* b, int n) {
+    double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
+    int i = 0;
+    for (; i + 4 <= n; i += 4) {
+        s0 += a[i] * b[i];
+        s1 += a[i + 1] * b[i + 1];
+        s2 += a[i + 2] * b[i + 2];
+        s3 += a[i + 3] * b[i + 3];
+    }
+    for (; i < n; ++i) s0 += a[i] * b[i];
+    return (s0 + s1) + (s2 + s3);
+}
+
 inline int roundi(double v) { return static_cast<int>(std::lround(v)); }
 
 } // namespace vc

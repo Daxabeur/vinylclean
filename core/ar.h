@@ -14,6 +14,7 @@ void autocorrelation(const float* x, int n, int p, double* r);
 //   x[n] ≈ a_1 x[n-1] + ... + a_p x[n-p].
 // tmp: work array of p doubles. Returns the power of the prediction
 // error (≥ 0). If the signal is zero, all coefficients are 0.
-double levinson(const double* r, int p, double* a, double* tmp);
+// reg: white noise added, relative to r[0] (1e-5 = −50 dB: stable on very pure sounds).
+double levinson(const double* r, int p, double* a, double* tmp, double reg = 1e-5);
 
 } // namespace vc

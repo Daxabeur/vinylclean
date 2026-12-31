@@ -17,6 +17,7 @@
 #include "lsar.h"
 #include "worker.h"
 #include "evidence.h"
+#include "closelook.h"
 #include <vector>
 #include <cstdint>
 
@@ -127,7 +128,7 @@ public:
     float emPadPostMs  = 0.25f;   // the original where there is no click)
 
 private:
-    struct Gap { int s, e; bool hf = false; float z = 1e9f; float tw = 0.f; bool ok = true; };  // hf: repair the treble only (> 3 kHz); z: score / k; tw: twinCorr
+    struct Gap { int s, e; bool hf = false; float z = 1e9f; float tw = 0.f; bool ok = true; float q = 0.f; };  // hf: repair the treble only (> 3 kHz); z: score / k; tw: twinCorr
     struct Biquad2 {
         float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
         inline float tick(float x) { const float y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; }
@@ -159,10 +160,14 @@ private:
     bool multibandGate(int gs, int ge, bool hfOnly, float beta, float bassK = 1.f);   // false: nothing to remove (original restored)
     void zeroPhaseLP(int b, float* x, int n);
     void estimateAR(const float* x);
-    int  estimateHighOrder(const float* x, int center, int order);
-    bool reweightedRepair(int gs, int L, int cs, int ce, const double* cc, int order, double lamX);
-    // Cost of the reweighted repair (multiply-adds of its banded Cholesky solves).
-    double emCost(int L, int order) const { return double(emIters) * L * (order + 1.0) * (order + 1.0) * 0.5; }
+    bool reweightedRepair(int gs, int L, int cs, int ce, const double* cc, int order, double lamX, const float* vr = nullptr);
+    // Model of the whole hop, of order pM_ (repairs), and close look at each suspect.
+    static constexpr int pM_ = 96, kLookIters = 3;
+    void hopModel();
+    float modelSigma(int s, int e);
+    void lookInputs(int a, int b, float sigma, const DeclickChannel* o, const Gap& g0);
+    double closeLook(double budget);
+    bool tooLoud(int s, int e) const;
     void computeErrors(const float* x);
     void detect(float k, const DeclickParams& prm);
     float robustSigma(const float* e);
@@ -201,8 +206,21 @@ private:
     void warpedError(const float* x, int from, int to, float* out, bool backward);
     std::vector<float> outQRaw_, outQRest_, env_;
     std::vector<double> r_, aD_, tmp_, c_, psum_;
-    std::vector<double> rH_, aH_, tmpH_, cH_;  // high-order model (long clicks)
-    int pHiMax_ = 96, longGap_ = 12, maxLongPerHop_ = 3;
+    std::vector<double> rH_, aH_, tmpH_, cM_;   // hop model (order pM_)
+    std::vector<float> bridged_, xm_, em_, taper_, cMf_, cMr_;
+    float gM_ = 1.f;             // its gain (error / interpolation error)
+    int mS_ = 0, mE_ = 0, mHalf_ = 240;
+    int longGap_ = 12;
+    std::vector<double> d1Sum_;   // cumulated squares of d1_
+    struct Judged { bool done = false, ok = false; int s = 0, e = 0; };
+    std::vector<Judged> jd_;
+    CloseLook net_;
+    int lookW_ = 0;
+    float lookMin_ = 0.f;
+    // … computed once per hop: errors (e), matched filter (m), backward errors (b), up to e1, m1, b1.
+    struct LookCache { std::vector<float> e, m, b; int e1 = 0, m1 = 0, b1 = 0; };
+    LookCache own_, oth_;
+    std::vector<float> look_, lookZ_, lookV_, vr_;   // inputs, answers; expected power of the defect
     std::vector<float> aF_, aRevF_, cF_;
     std::vector<Gap> gaps_, gaps1_, rej_;  // kept gaps, 1st pass, protected rejections
     std::vector<float> locSig_;  // local robust standard deviation, per block
@@ -229,10 +247,12 @@ private:
     float quickMin_ = 0.f;
     float kAsked_ = 7.f;         // threshold of the chosen sensitivity
     void quickLook(const Gap& g, float* f) const;
-    bool plausible(const Gap& g) const;
+    float opinion(const Gap& g) const;
 #ifdef VC_DEV
 public:
     int devId_ = 0; long devPos_ = 0;
+    bool devLook() const;
+    void devDump();
 private:
 #endif
     void onlyTheDefect(int gs, int L, const double* cc, int order, const DeclickChannel* other);

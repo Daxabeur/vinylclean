@@ -8,7 +8,10 @@
 //    errors (Ciołek & Niedźwiecki 2017);
 //  - high-order models (the whole file is known).
 //  - since 1.17.0, a small neural detector (nndetect.h) tells where the disc added
-//    something, and how strong; the models do the repair.
+//    something, and how strong; the models do the repair;
+//  - since 1.18.0, both channels are repaired together where their music is related
+//    (rotation that makes their prediction errors uncorrelated, as in the classical
+//    principal component analysis), and the detector sees that comparison too.
 #pragma once
 
 #include "decrackle.h"

@@ -14,14 +14,15 @@ namespace vc {
 
 class NnDetector {
 public:
-    static constexpr int kFeat = 9;      // features per channel (see maxclean.cpp)
+    static constexpr int kFeat = 12;     // features of the channel to analyse (see maxclean.cpp)
+    static constexpr int kOther = 9;     // … the first ones, for the other channel
     // Context needed on each side of the samples of interest.
     static int margin();
-    // own / other: kFeat arrays of n values (the channel to analyse, the other one).
+    // own: kFeat arrays of n values, other: kOther arrays.
     // logit, logv: n values. Not thread-safe (one object per thread).
     void run(const float* const* own, const float* const* other, int n, float* logit, float* logv);
 private:
-    std::vector<float> h_, t_;
+    std::vector<float> in_, h_, t_, out_;
 };
 
 } // namespace vc

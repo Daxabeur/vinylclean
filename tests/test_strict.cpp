@@ -113,6 +113,24 @@ int main(int argc, char** argv) {
         }
         check(changed(d, clean(fs, 2, d, 0, 2, true)) == 0 && changed(d, clean(fs, 2, d, 0, 2, false)) == 0, "sensitivity 0: identical bit for bit");
     }
+    std::printf("\n4. Maximum quality, normal protection: mono record in a stereo file (both channels solved together)\n");
+    for (double fs : {48000.0, 96000.0}) {
+        // Dull (4th-order low-pass at 5 kHz), exactly the same in both channels: the hardest numerically.
+        const size_t n = size_t(fs * 5);
+        auto m = synthMono(fs, n, kPiano | kVoice, 82);
+        const float a = float(1.0 - std::exp(-2 * 3.14159265358979 * 5000 / fs));
+        for (int k = 0; k < 4; ++k) { float v = 0; for (auto& q : m) { v += a * (q - v); q = v; } }
+        std::vector<float> x(2 * n);
+        for (size_t i = 0; i < n; ++i) x[2 * i] = x[2 * i + 1] = m[i];
+        auto d = x;
+        addClicks(d, 2, fs, 8.0, 1.0, 83);
+        const auto y = clean(fs, 2, d, 3, 1, true);
+        double eIn = 0, eOut = 0, worst = 0;
+        for (size_t i = 0; i < x.size(); ++i) { eIn += std::pow(double(d[i]) - x[i], 2); eOut += std::pow(double(y[i]) - x[i], 2); worst = std::max(worst, std::fabs(double(y[i]) - x[i])); }
+        std::printf("   %6.0f Hz: clicks reduced by %.1f dB, largest error left %.4f\n", fs, 10 * std::log10(eIn / eOut), worst);
+        check(10 * std::log10(eIn / eOut) > 20, "clicks reduced by more than 20 dB");
+    }
+
     std::printf("\n%d passed, %d failed\n", gPass, gFail);
     return gFail ? 1 : 0;
 }

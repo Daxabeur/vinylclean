@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Trains the neural detector (core/nndetect) on the processor, no graphics card needed.
 
-  python3 bench/train/train_nn.py WORK --minutes 150 --out core/nn_weights.h [--init old.pt]
+  python3 bench/train/train_nn.py WORK --minutes 200 --out core/nn_weights.h [--init old.pt]
 """
-import argparse, glob, time
+import argparse, glob, queue, threading, time
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as Fn
 
-C, K1, NF = 24, 5, 9                                   # channels, first filter, features per channel
+C, K1, NF, NO = 32, 5, 12, 9                           # width, first filter, inputs of the channel, of the other one
 DIL = [1, 2, 4, 8, 16, 32, 64, 128, 256]
 M = K1 // 2 + sum(DIL)                                 # context on each side
 
@@ -17,28 +17,56 @@ M = K1 // 2 + sum(DIL)                                 # context on each side
 class Net(nn.Module):
     def __init__(s):
         super().__init__()
-        s.i=nn.Conv1d(2*NF,C,K1); s.l=nn.ModuleList([nn.Conv1d(C,C,3,dilation=d) for d in DIL]); s.o=nn.Conv1d(C,2,1)
+        s.i=nn.Conv1d(NF+NO,C,K1); s.l=nn.ModuleList([nn.Conv1d(C,C,3,dilation=d) for d in DIL]); s.o=nn.Conv1d(C,2,1)
         for l in s.l: nn.init.normal_(l.weight,0,0.02); nn.init.zeros_(l.bias)
         nn.init.zeros_(s.o.weight); s.o.bias.data[:]=torch.tensor([-4.,3.])
     def forward(s,x):
         h=Fn.relu(s.i(x))
         for l,d in zip(s.l,DIL): h=h[:,:,d:-d]+Fn.relu(l(h))
         return s.o(h)
+def widen(net, sd):
+    """Starts from a narrower trained network: the added channels begin small and unused."""
+    old = sd["i.weight"].shape[0]
+    with torch.no_grad():
+        for k, p in net.state_dict().items():
+            v = sd[k]
+            if v.shape == p.shape:
+                p.copy_(v)
+            elif k == "i.weight":
+                p[:old] = 0                            # (a network without the inputs 9 to 11: they start unused)
+                if v.shape[1] == 2 * NO:
+                    p[:old, :NO], p[:old, NF:] = v[:, :NO], v[:, NO:]
+                else:
+                    p[:old] = v
+            elif k == "o.weight":
+                p[:] = 0
+                p[:, :old] = v
+            elif k.startswith("l.") and p.dim() == 3:
+                p[:old] *= 0.1
+                p[:old, :old] = v
+            else:
+                p[:old] = v
+
+
 def load(work, split):
-    return [np.load(f, mmap_mode='r') for f in sorted(glob.glob(f'{work}/nn[01]/{split}_*.npy'))]
-def batch(files,n,L,rng):
-    X=np.empty((n,2*NF,L+2*M),np.float32); Y=np.empty((n,L),np.float32); i=0
-    while i<n:
-        f=files[rng.integers(len(files))]
-        if len(f)<L+2*M: continue
-        a=rng.integers(len(f)-L-2*M)
-        w=np.asarray(f[a:a+L+2*M],np.float32)
-        for c in (0,1):
-            if i<n:
-                X[i,:NF]=w[:,c,:NF].T; X[i,NF:]=w[:,1-c,:NF].T; Y[i]=w[M:M+L,c,9]; i+=1
-    if rng.random()<0.5:   # polarity
-        X[:,[0,1,2,3,4,5,6,NF,NF+1,NF+2,NF+3,NF+4,NF+5,NF+6]]*=-1
-    return torch.from_numpy(X),torch.from_numpy(Y)
+    return sorted(glob.glob(f"{work}/nn[01]/{split}_*.npy"))
+
+
+def batch(files, n, L, rng):
+    X, Y, i = np.empty((n, NF + NO, L + 2 * M), np.float32), np.empty((n, L), np.float32), 0
+    while i < n:
+        f = np.load(files[rng.integers(len(files))], mmap_mode="r")
+        if len(f) < L + 2 * M:
+            continue
+        a, c = rng.integers(len(f) - L - 2 * M + 1), int(rng.integers(2))
+        g = np.asarray(f[a:a + L + 2 * M]).astype(np.float32).transpose(2, 1, 0)
+        X[i, :NF], X[i, NF:], Y[i] = g[:NF, c], g[:NO, 1 - c], g[12, c, M:M + L]
+        i += 1
+    if rng.random() < 0.5:   # polarity
+        X[:, [0, 1, 2, 3, 4, 5, 6, NF, NF + 1, NF + 2, NF + 3, NF + 4, NF + 5, NF + 6, 9]] *= -1
+    return torch.from_numpy(X), torch.from_numpy(Y)
+
+
 def loss(o,y):
     ay=y.abs(); lab=(ay>1.).float()
     z,lv=o[:,0],o[:,1].clamp(-5,20)
@@ -77,7 +105,7 @@ constexpr float kWeights[{len(v)}] = {{
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("work")
-    ap.add_argument("--minutes", type=float, default=150)
+    ap.add_argument("--minutes", type=float, default=200)
     ap.add_argument("--out", default="core/nn_weights.h")
     ap.add_argument("--init")
     ap.add_argument("--seed", type=int, default=0)
@@ -86,26 +114,37 @@ if __name__ == "__main__":
     tr, va = load(a.work, "train"), load(a.work, "val")
     net = Net()
     if a.init:
-        net.load_state_dict(torch.load(a.init))
-    lr0 = 2e-3 if a.init else 3e-3
+        widen(net, torch.load(a.init))
+    lr0, L = 2.5e-3, 4096
     opt = torch.optim.AdamW(net.parameters(), lr=lr0, weight_decay=1e-4)
     check = np.random.default_rng(5)
-    VB = [batch(va, 16, 8192, check) for _ in range(24)]
-    rng, t0, it, acc = np.random.default_rng(a.seed), time.time(), 0, 0.0
+    VB = [batch(va, 8, L, check) for _ in range(40)]
+    todo = queue.Queue(8)          # the data are read by other threads, ahead of the computation
+
+    def feed(k):
+        r = np.random.default_rng([a.seed, k])
+        while True:
+            todo.put(batch(tr, 8, L, r))
+    for k in range(2):
+        threading.Thread(target=feed, args=(k,), daemon=True).start()
+    mean = Net()                   # moving average of the weights: this is what is kept
+    mean.load_state_dict(net.state_dict())
+    t0, it, acc = time.time(), 0, 0.0
     while (u := (time.time() - t0) / (60 * a.minutes)) < 1:
         for g in opt.param_groups:
-            g["lr"] = lr0 * min(1, it / 200 + 0.01) * (0.5 + 0.5 * np.cos(np.pi * u)) + 1e-5
-        x, y = batch(tr, 8, 8192, rng)
+            g["lr"] = lr0 * min(1, it / 300 + 0.01) * (0.5 + 0.5 * np.cos(np.pi * u)) + 1e-5
+        x, y = todo.get()
         l, _ = loss(net(x), y)
         opt.zero_grad()
         l.backward()
         nn.utils.clip_grad_norm_(net.parameters(), 1.0)
         opt.step()
         it, acc = it + 1, acc + l.item()
-        if it % 500 == 0:
-            with torch.no_grad():
-                print(it, f"train {acc / 500:.5f} check {np.mean([loss(net(x), y)[0].item() for x, y in VB]):.5f}", flush=True)
-            acc = 0.0
-            torch.save(net.state_dict(), a.out + ".pt")
-    torch.save(net.state_dict(), a.out + ".pt")
-    export(net.state_dict(), a.out)
+        with torch.no_grad():
+            torch._foreach_lerp_(list(mean.parameters()), list(net.parameters()), max(0.002, 1 / (it + 1)))
+            if it % 1000 == 0:
+                print(it, f"train {acc / 1000:.5f} check {np.mean([loss(mean(x), y)[0].item() for x, y in VB]):.5f}", flush=True)
+                acc = 0.0
+                torch.save(mean.state_dict(), a.out + ".pt")
+    torch.save(mean.state_dict(), a.out + ".pt")
+    export(mean.state_dict(), a.out)

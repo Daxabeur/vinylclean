@@ -1,6 +1,8 @@
 // vinylclean — automatic tests of the declicker.
 // Run: ./vc-tests        (returns 0 if everything passes)
 //      ./vc-tests --full (longer: full table of intensities)
+#include "closelook.h"
+#include "closelook_weights.h"
 #include "declick.h"
 #include "offline.h"
 #include "synth.h"
@@ -11,8 +13,26 @@
 #include <cmath>
 #include <algorithm>
 
+#include <atomic>
+#include <cstdlib>
+#include <new>
+
 using namespace vc;
 using namespace vctest;
+
+// Counts the memory allocations while gWatch is set (the audio thread must make none).
+static std::atomic<bool> gWatch{false};
+static std::atomic<long> gAlloc{0};
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
+#endif
+void* operator new(std::size_t n) {
+    if (gWatch) ++gAlloc;
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 static int gFail = 0, gPass = 0;
 static void check(bool ok, const char* what) {
@@ -469,6 +489,126 @@ int main(int argc, char** argv) {
         for (int i = 0; i < L; ++i) dev3 = std::max(dev3, double(std::fabs(y3[s0 + i] - prior[i])));
         check(ok1 && ok2 && y1 == y2, "weight 0 everywhere: exactly the plain interpolation");
         check(ok3 && dev3 < 1e-5, "very large weight: the samples stay on the target (the original)");
+    }
+
+    // 10) Close look -------------------------------------------------------------------------
+    std::printf("\n10. Close look (small network) and real-time safety\n");
+    {
+        // The optimized network against the definition, computed sample by sample.
+        constexpr int C = lkw::kWidth, F = CloseLook::kFeat, n = 37;
+        const int M = CloseLook::margin(), len = n + 2 * M, stride = len + 5;
+        std::vector<float> x(size_t(F) * stride);
+        unsigned r = 7;
+        for (auto& v : x) { r = r * 1664525u + 1013904223u; v = float(int(r >> 8) % 2000 - 1000) / 400.f; }
+        CloseLook net;
+        net.prepare(len);
+        bool same = true;
+        for (int kind = 0; kind < 2; ++kind) {
+            std::vector<float> z(n), v(n);
+            net.run(x.data(), stride, n, kind == 1, z.data(), v.data());
+            const float* w = kind ? lkw::kCrackle : lkw::kClick;
+            std::vector<std::vector<double>> h(C, std::vector<double>(size_t(len), 0.0));
+            for (int o = 0; o < C; ++o) for (int t = 2; t < len - 2; ++t) {
+                double q = w[C * F * 5 + o];
+                for (int i = 0; i < F; ++i) for (int k = 0; k < 5; ++k) q += double(w[(o * F + i) * 5 + k]) * x[size_t(i) * stride + t + k - 2];
+                h[o][t] = std::max(0.0, q);
+            }
+            w += C * F * 5 + C;
+            for (int l = 0, lo = 2; l < lkw::kLayers; ++l) {
+                const int d = lkw::kDilation[l];
+                lo += d;
+                auto g = h;
+                for (int o = 0; o < C; ++o) for (int t = lo; t < len - lo; ++t) {
+                    double q = w[C * C * 3 + o];
+                    for (int i = 0; i < C; ++i) for (int k = 0; k < 3; ++k) q += double(w[(o * C + i) * 3 + k]) * h[i][t + (k - 1) * d];
+                    g[o][t] = h[o][t] + std::max(0.0, q);
+                }
+                h = g;
+                w += C * C * 3 + C;
+            }
+            for (int t = 0; t < n; ++t) {
+                double a = w[C], b = w[2 * C + 1];
+                for (int i = 0; i < C; ++i) { a += w[i] * h[i][M + t]; b += w[C + 1 + i] * h[i][M + t]; }
+                same = same && std::fabs(a - z[t]) < 1e-3 * (1 + std::fabs(a)) && std::fabs(b - v[t]) < 1e-3 * (1 + std::fabs(b));
+            }
+        }
+        check(same, "the fast network gives the same answers as its definition");
+        // No allocation while the sound is processed, even full of clicks, at any rate.
+        long most = 0;
+        for (double fs : {44100.0, 48000.0, 96000.0}) for (int prot : {0, 1, 2}) {
+            auto dirty = synthStereo(fs, size_t(fs * 3), kAll, 5);
+            addClicks(dirty, 2, fs, 150, 2.0, 6);
+            for (int crackle = 0; crackle < 2; ++crackle) {
+                Declicker d;
+                d.prepare(fs, 2, crackle == 1);
+                DeclickParams p; p.intensity = 10; p.protect = prot;
+                if (crackle) p.kOverride = 6.f;
+                d.setParams(p);
+                std::vector<float> a(256), b(256);
+                const float* in[2] = {a.data(), b.data()};
+                float* out[2] = {a.data(), b.data()};
+                gAlloc = 0;
+                for (size_t i = 0; i + 256 <= dirty.size() / 2; i += 256) {
+                    for (size_t j = 0; j < 256; ++j) { a[j] = dirty[2 * (i + j)]; b[j] = dirty[2 * (i + j) + 1]; }
+                    gWatch = true;
+                    d.process(in, out, 256);
+                    gWatch = false;
+                }
+                most = std::max(most, gAlloc.load());
+            }
+        }
+        check(most == 0, "no memory allocation in the audio processing");
+        // Loud, abrupt and long clicks (up to full scale): a repair must never create a
+        // sound louder than the music and than what it replaces.
+        double over = 0;
+        for (unsigned m : {unsigned(kPiano), unsigned(kPiano | kBrass)}) for (int seed : {1, 2, 9, 12, 34, 35}) {
+            const double fs = 48000;
+            auto d = synthStereo(fs, size_t(fs * 6), m, uint64_t(90 + seed));
+            float music = 0;
+            for (float v : d) music = std::max(music, std::fabs(v));
+            unsigned q = 1234u * unsigned(seed);
+            const auto rnd = [&] { q = q * 1664525u + 1013904223u; return double(q >> 8) / 16777216.0; };
+            for (size_t t = 4000; t + 4000 < d.size() / 2; t += size_t(800 + rnd() * 4000)) {
+                const int len = 4 + int(rnd() * 40);
+                const double a = 0.3 + 0.7 * rnd();
+                for (int c = 0; c < 2; ++c) for (int i = 0; i < len; ++i) d[2 * (t + size_t(i)) + size_t(c)] += float(a * (2 * rnd() - 1) * std::exp(-4.0 * i / len));
+            }
+            const auto y = run(fs, 2, d, DeclickParams{});
+            for (size_t i = 0; i < y.size(); ++i) {
+                if (std::fabs(y[i]) <= music) continue;
+                float here = music;   // loudest input within ± 1 ms
+                for (long j = long(i) - 96; j <= long(i) + 96; j += 2) if (j >= 0 && j < long(d.size())) here = std::max(here, std::fabs(d[size_t(j)]));
+                over = std::max(over, double(std::fabs(y[i])) / here);
+            }
+        }
+        std::printf("   loudest sound created: %.2f x what was there\n", over);
+        check(over <= 1.3, "loud, abrupt clicks: no repair louder than the music and the click");
+        // The result depends on the settings in force, not on the previous ones.
+        bool sameAfter = true;
+        for (int prot : {0, 1, 2}) {
+            const double fs = 48000;
+            auto d = synthStereo(fs, size_t(fs * 4), kAll, 95);
+            addClicks(d, 2, fs, 20, 2.0, 96);
+            std::vector<float> y[2];
+            for (int k = 0; k < 2; ++k) {
+                Declicker dc;
+                dc.prepare(fs, 2);
+                DeclickParams a, b;
+                a.intensity = 2; a.protect = 1;
+                b.intensity = 10; b.protect = prot;
+                std::vector<float> l(512), r(512);
+                const float* in[2] = {l.data(), r.data()};
+                float* out[2] = {l.data(), r.data()};
+                for (size_t i = 0; i + 512 <= d.size() / 2; i += 512) {
+                    dc.setParams(k == 1 && i < size_t(fs) ? a : b);
+                    for (size_t j = 0; j < 512; ++j) { l[j] = d[2 * (i + j)]; r[j] = d[2 * (i + j) + 1]; }
+                    dc.process(in, out, 512);
+                    for (size_t j = 0; j < 512; ++j) { y[k].push_back(l[j]); y[k].push_back(r[j]); }
+                }
+            }
+            for (size_t i = size_t(3 * fs) * 2; i < y[0].size(); ++i) sameAfter = sameAfter && std::fabs(y[0][i] - y[1][i]) < 1e-3f;
+        }
+        check(sameAfter, "2 s after a change of settings, nothing left of the previous ones");
     }
 
     std::printf("\nResult: %d passed, %d failed\n", gPass, gFail);
