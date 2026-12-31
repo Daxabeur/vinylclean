@@ -5,9 +5,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <sstream>
+#include <vector>
 
 #ifdef _WIN32
 #  ifndef NOMINMAX
@@ -353,7 +355,11 @@ void HttpServer::serve(intptr_t s) {
             return got;
         };
         const std::string r = cb_.upload(queryParam(query, "name"), queryParam(query, "fmt"), queryParam(query, "batch") == "1",
-                                        queryParam(query, "q") == "max", queryParam(query, "removed") == "1", len, read);
+                                        queryParam(query, "q") == "max", queryParam(query, "removed") == "1",
+                                        queryParam(query, "sens").empty() ? -1 : std::atoi(queryParam(query, "sens").c_str()), len, read);
+        // Refused before the end (busy, not enough space…): the rest of the file is read
+        // anyway, otherwise the browser reports a broken connection instead of the reason.
+        for (std::vector<char> rest(1 << 16); left > 0 && read(rest.data(), rest.size()) > 0;) {}
         sendStr(s, r.empty() ? response("200 OK", "text/plain", "ok\n") : response("400 Bad Request", "text/plain; charset=utf-8", r + "\n"));
         closeSock(s);
         return;

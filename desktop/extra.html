@@ -29,6 +29,16 @@
         <button data-v="normal"><span data-i18n="file.q.normal"></span></button><button data-v="max"><span data-i18n="file.q.max"></span></button>
       </div>
     </div>
+    <div class="row">
+      <label data-i18n="file.force"></label>
+      <div class="seg" id="fileForce" style="margin-top:6px">
+        <button data-v="cur"><span data-i18n="file.f.cur"></span><small id="fileFCur"></small></button>
+        <button data-v="1">1<small data-i18n="file.f.1"></small></button><button data-v="2">2</button>
+        <button data-v="3">3<small data-i18n="file.f.3"></small></button><button data-v="4">4</button>
+        <button data-v="5">5<small data-i18n="file.f.5"></small></button>
+      </div>
+    </div>
+    <p class="note" data-i18n="file.f.note"></p>
     <p class="note" id="fileQNote" data-i18n="file.q.note" hidden></p>
     <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="fileRem"> <span data-i18n="file.rem"></span></label>
     <div class="recrow" style="margin-top:12px">
@@ -62,6 +72,17 @@
   Object.assign(I18N.en, {
     "file.quality": "Cleaning quality", "file.q.normal": "Normal", "file.q.max": "Maximum quality",
     "file.q.note": "Maximum quality: much better cleaning, but slower (several passes over the whole file, all the processor). Keep this page open.",
+    "file.force": "Cleaning strength", "file.f.cur": "Current", "file.f.1": "light", "file.f.3": "normal", "file.f.5": "strong",
+    "file.f.now": "sensitivity {0}", "file.f.custom": "of the page",
+    "file.f.note": "1: only the obvious clicks. 5: as many as possible, with more risk for the music. Only for files: your listening setting does not change.",
+    "file.e.unreadable file (WAV or FLAC expected)": "unreadable file: it is not a WAV or FLAC file, or it is damaged (a FLAC made by another program can hold another format: export it again)",
+    "file.e.not enough memory": "not enough memory: close other programs and try again",
+    "file.e.cannot create the output file": "the cleaned file cannot be created (folder protected, or file open in another program)",
+    "file.e.write error (disk full?)": "the cleaned file could not be written (disk full?)",
+    "file.e.not enough disk space": "not enough disk space",
+    "file.e.upload failed": "the file could not be read to the end: if it is in an online folder (OneDrive…), choose “Always keep on this device” first",
+    "file.e.WAV or FLAC file expected": "a WAV or FLAC file is expected",
+    "file.e.unsupported channel count or sample rate": "this file has a sample rate or a number of channels that is not supported",
     "file.rem": "Also create a file with what was removed", "file.remShort": "Removed", "file.dlRem": "⬇ What was removed",
     "file.workingMax": "Maximum quality… {0} %", "file.left": " — about {0} left", "file.doneMax": "Done: {0} — {1} damaged spots repaired.",
     "file.title": "Clean files", "file.pick": "WAV or FLAC file(s)", "file.pickDir": "…or a whole folder", "file.fmt": "Cleaned file format",
@@ -71,10 +92,10 @@
     "file.batchNote": "Several files: each cleaned file goes straight into the folder “cleaned” next to your recordings (never overwritten).",
     "file.go": "Clean", "file.cancel": "Cancel", "file.before": "before", "file.after": "after",
     "file.download": "⬇ Download", "file.new": "Another file",
-    "file.note": "Uses the current settings (sensitivity, protection, phono preamp, anti-distortion); each file is treated as one side from its start. Several files, or a whole folder: each cleaned file goes straight into the folder “cleaned” next to your recordings, never overwritten. Everything stays on this computer.",
+    "file.note": "Uses the strength chosen in the card and the other current settings (protection, phono preamp, anti-distortion); each file is treated as one side from its start. Several files, or a whole folder: each cleaned file goes straight into the folder “cleaned” next to your recordings, never overwritten. Everything stays on this computer.",
     "file.none": "Choose a file first.", "file.sending": "Loading the file… {0} %", "file.working": "Cleaning… {0} %",
     "file.done": "Done: {0} — {1} clicks and {2} crackles repaired.", "file.err": "Error: {0}",
-    "file.e.no_space": "not enough disk space", "file.e.upload": "the file could not be loaded", "file.e.cancelled": "cancelled",
+    "file.e.no_space": "not enough disk space", "file.e.upload": "the file could not be read to the end: if it is in an online folder (OneDrive…), choose “Always keep on this device” first", "file.e.cancelled": "cancelled",
     "file.e.busy": "a file is already being cleaned",
     "card.heavy": "  ⚠ too heavy for this computer (≈ {0} %)", "card.default": "System default",
     "recs.folder": "Folder: {0}",
@@ -85,6 +106,17 @@
   Object.assign(I18N.fr, {
     "file.quality": "Qualité du nettoyage", "file.q.normal": "Normal", "file.q.max": "Qualité maximale",
     "file.q.note": "Qualité maximale : nettoyage bien meilleur, mais plus lent (plusieurs passes sur tout le fichier, avec tout le processeur). Garde cette page ouverte.",
+    "file.force": "Force du nettoyage", "file.f.cur": "Actuelle", "file.f.1": "léger", "file.f.3": "normal", "file.f.5": "fort",
+    "file.f.now": "sensibilité {0}", "file.f.custom": "de la page",
+    "file.f.note": "1 : seulement les clics évidents. 5 : le plus de clics possible, avec plus de risques pour la musique. Seulement pour les fichiers : ton réglage d'écoute ne change pas.",
+    "file.e.unreadable file (WAV or FLAC expected)": "fichier illisible : ce n'est pas un WAV ou un FLAC, ou il est abîmé (un fichier .flac peut contenir un autre format : exporte-le à nouveau)",
+    "file.e.not enough memory": "pas assez de mémoire : ferme d'autres programmes et réessaie",
+    "file.e.cannot create the output file": "impossible de créer le fichier nettoyé (dossier protégé, ou fichier ouvert dans un autre programme)",
+    "file.e.write error (disk full?)": "le fichier nettoyé n'a pas pu être écrit (disque plein ?)",
+    "file.e.not enough disk space": "pas assez de place sur le disque",
+    "file.e.upload failed": "le fichier n'a pas pu être lu jusqu'au bout : s'il est dans un dossier en ligne (OneDrive…), choisis d'abord « Toujours conserver sur cet appareil »",
+    "file.e.WAV or FLAC file expected": "il faut un fichier WAV ou FLAC",
+    "file.e.unsupported channel count or sample rate": "la fréquence ou le nombre de canaux de ce fichier n'est pas géré",
     "file.rem": "Créer aussi un fichier avec ce qui a été retiré", "file.remShort": "Retiré", "file.dlRem": "⬇ Ce qui a été retiré",
     "file.workingMax": "Qualité maximale… {0} %", "file.left": " — encore environ {0}", "file.doneMax": "Terminé : {0} — {1} défauts réparés.",
     "file.title": "Nettoyer des fichiers", "file.pick": "Fichier(s) WAV ou FLAC", "file.pickDir": "…ou un dossier entier", "file.fmt": "Format des fichiers nettoyés",
@@ -94,10 +126,10 @@
     "file.batchNote": "Plusieurs fichiers : chaque fichier nettoyé va directement dans le dossier « cleaned » à côté de tes enregistrements (jamais écrasé).",
     "file.go": "Nettoyer", "file.cancel": "Annuler", "file.before": "avant", "file.after": "après",
     "file.download": "⬇ Télécharger", "file.new": "Autre fichier",
-    "file.note": "Utilise les réglages actuels (sensibilité, protection, préampli phono, anti-distorsion) ; chaque fichier est traité comme une face, depuis son début. Plusieurs fichiers, ou un dossier entier : chaque fichier nettoyé va directement dans le dossier « cleaned » à côté de tes enregistrements, jamais écrasé. Tout reste sur cet ordinateur.",
+    "file.note": "Utilise la force choisie dans la carte et les autres réglages actuels (protection, préampli phono, anti-distorsion) ; chaque fichier est traité comme une face, depuis son début. Plusieurs fichiers, ou un dossier entier : chaque fichier nettoyé va directement dans le dossier « cleaned » à côté de tes enregistrements, jamais écrasé. Tout reste sur cet ordinateur.",
     "file.none": "Choisis d'abord un fichier.", "file.sending": "Chargement du fichier… {0} %", "file.working": "Nettoyage… {0} %",
     "file.done": "Terminé : {0} — {1} clics et {2} craquements réparés.", "file.err": "Erreur : {0}",
-    "file.e.no_space": "pas assez de place sur le disque", "file.e.upload": "le fichier n'a pas pu être chargé", "file.e.cancelled": "annulé",
+    "file.e.no_space": "pas assez de place sur le disque", "file.e.upload": "le fichier n'a pas pu être lu jusqu'au bout : s'il est dans un dossier en ligne (OneDrive…), choisis d'abord « Toujours conserver sur cet appareil »", "file.e.cancelled": "annulé",
     "file.e.busy": "un fichier est déjà en cours de nettoyage",
     "card.heavy": "  ⚠ trop lourd pour cet ordinateur (≈ {0} %)", "card.default": "Périphérique par défaut",
     "recs.folder": "Dossier : {0}",
@@ -127,11 +159,12 @@
   let F = {state: 0}, sending = -1, side = "c";
   // Several files: queue sent one after the other (B = {list, i, ok, err, dir}).
   let B = null;
-  let fmt = "wav", qual = "normal", rem = false;
+  let fmt = "wav", qual = "normal", rem = false, force = "cur";
   try {
     fmt = localStorage.getItem("vc.fileFmt") || "wav";
     qual = localStorage.getItem("vc.fileQ") || "normal";
     rem = localStorage.getItem("vc.fileRem") === "1";
+    force = localStorage.getItem("vc.fileForce") || "cur";
   } catch (e) {}
   $("fileRem").checked = rem;
   const audioUrl = s => s === "o" ? "/file/original" : s === "r" ? "/file/removed" : "/file/cleaned";
@@ -139,7 +172,8 @@
 
   function fileRender() {
     if (side === "r" && !F.removed) side = "c";
-    seg("fileFmt", fmt); seg("fileAB", side); seg("fileQ", qual);
+    seg("fileFmt", fmt); seg("fileAB", side); seg("fileQ", qual); seg("fileForce", force);
+    $("fileFCur").textContent = S.sens >= 0 ? t("file.f.now", S.sens) : t("file.f.custom");
     $("fileQNote").hidden = qual !== "max";
     $("fileABr").hidden = !F.removed; $("fileDlRemRow").hidden = !F.removed;
     const busy = sending >= 0 || F.state === 1 || F.state === 2;
@@ -192,6 +226,12 @@
     try { localStorage.setItem("vc.fileQ", qual); } catch (err) {}
     fileRender();
   });
+  $("fileForce").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    force = b.dataset.v;
+    try { localStorage.setItem("vc.fileForce", force); } catch (err) {}
+    fileRender();
+  });
   $("fileRem").addEventListener("change", () => {
     rem = $("fileRem").checked;
     try { localStorage.setItem("vc.fileRem", rem ? "1" : "0"); } catch (err) {}
@@ -199,7 +239,7 @@
   function upload(f, batch) {
     sending = 0; fileRender();
     const x = new XMLHttpRequest();
-    x.open("POST", "/upload?name=" + encodeURIComponent(f.name) + "&fmt=" + fmt + (batch ? "&batch=1" : "") + (qual === "max" ? "&q=max" : "") + (rem ? "&removed=1" : ""));
+    x.open("POST", "/upload?name=" + encodeURIComponent(f.name) + "&fmt=" + fmt + (batch ? "&batch=1" : "") + (qual === "max" ? "&q=max" : "") + (rem ? "&removed=1" : "") + (force !== "cur" ? "&sens=" + force : ""));
     x.upload.onprogress = e => { if (e.lengthComputable) { sending = Math.round(100 * e.loaded / e.total); fileRender(); } };
     x.onloadend = () => {
       sending = -1;
@@ -260,6 +300,7 @@
         }
         fileRender();
       }
+      else if (m.type === "settings") $("fileFCur").textContent = m.sens >= 0 ? t("file.f.now", m.sens) : t("file.f.custom");
       else if (m.type === "recs" && m.dir) { recsDir = m.dir; showFolder(); }
     };
     w.onclose = () => setTimeout(fileWs, 1500);
