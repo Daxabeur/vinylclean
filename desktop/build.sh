@@ -4,6 +4,7 @@
 #
 #   ./desktop/build.sh            → dist/vinylclean-<version>-windows-x64.exe
 #                                    dist/vinylclean-<version>-x86_64.AppImage
+#                                    and the same two for VinylClean Studio (dist/vinylclean-studio-…)
 #
 # Tools: MinGW-w64 (Windows cross-compiler), Zig (Linux build that runs on
 # old distributions: glibc ≥ 2.27), libFLAC 1.4.3, squashfuse + the AppImage
@@ -55,9 +56,9 @@ cmake --build flac-lin -j"$(nproc)" && cmake --install flac-lin
 echo "=== 4/6  Windows .exe ==="
 cmake -S "$ROOT/desktop" -B "$ROOT/build-desktop/win" -DCMAKE_TOOLCHAIN_FILE="$ROOT/desktop/packaging/mingw-w64.cmake" -DFLAC_ROOT="$DEPS/flac-win-inst"
 cmake --build "$ROOT/build-desktop/win" -j"$(nproc)"
-x86_64-w64-mingw32-strip -o "$OUT/vinylclean-$VERSION-windows-x64.exe" "$ROOT/build-desktop/win/vinylclean.exe"
+for p in vinylclean vinylclean-studio; do x86_64-w64-mingw32-strip -o "$OUT/$p-$VERSION-windows-x64.exe" "$ROOT/build-desktop/win/$p.exe"; done
 
-echo "=== 5/6  Linux binary ==="
+echo "=== 5/6  Linux binaries ==="
 cmake -S "$ROOT/desktop" -B "$ROOT/build-desktop/lin" -DCMAKE_TOOLCHAIN_FILE="$DEPS/zig.cmake" -DFLAC_ROOT="$DEPS/flac-lin-inst"
 cmake --build "$ROOT/build-desktop/lin" -j"$(nproc)"
 
@@ -73,16 +74,24 @@ if [ ! -x runtime-x86_64 ]; then
     printf 'AI\002' | dd of=runtime-x86_64 bs=1 seek=8 count=3 conv=notrunc 2>/dev/null   # AppImage type-2 magic
 fi
 APPDIR="$ROOT/build-desktop/AppDir"
-rm -rf "$APPDIR"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/licenses/vinylclean"
-cp "$ROOT/build-desktop/lin/vinylclean" "$APPDIR/usr/bin/" && strip "$APPDIR/usr/bin/vinylclean"
-cp "$ROOT/desktop/packaging/AppRun" "$ROOT/desktop/packaging/vinylclean.desktop" "$ROOT/desktop/packaging/vinylclean.png" "$APPDIR/"
-cp "$ROOT/desktop/packaging/vinylclean.png" "$APPDIR/.DirIcon"
-cp "$ROOT/LICENSE" "$ROOT/desktop/third_party/LICENSE.miniaudio" "$APPDIR/usr/share/licenses/vinylclean/"
-cp "$DEPS/flac/COPYING.Xiph" "$APPDIR/usr/share/licenses/vinylclean/LICENSE.libFLAC"
-mksquashfs "$APPDIR" "$ROOT/build-desktop/app.sqfs" -root-owned -noappend -comp zstd -quiet
-cat runtime-x86_64 "$ROOT/build-desktop/app.sqfs" > "$OUT/vinylclean-$VERSION-x86_64.AppImage"
-chmod +x "$OUT/vinylclean-$VERSION-x86_64.AppImage"
+# app_image <program> <AppRun>
+app_image() {
+    rm -rf "$APPDIR"
+    mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/licenses/vinylclean"
+    cp "$ROOT/build-desktop/lin/$1" "$APPDIR/usr/bin/" && strip "$APPDIR/usr/bin/$1"
+    cp "$ROOT/desktop/packaging/$2" "$APPDIR/AppRun"
+    cp "$ROOT/desktop/packaging/$1.desktop" "$ROOT/desktop/packaging/$1.png" "$APPDIR/"
+    cp "$ROOT/desktop/packaging/$1.png" "$APPDIR/.DirIcon"
+    cp "$ROOT/LICENSE" "$ROOT/desktop/third_party/LICENSE.miniaudio" "$APPDIR/usr/share/licenses/vinylclean/"
+    cp "$DEPS/flac/COPYING.Xiph" "$APPDIR/usr/share/licenses/vinylclean/LICENSE.libFLAC"
+    [ "$1" = vinylclean ] || cp "$ROOT/studio/page/LICENSE.archivo" "$APPDIR/usr/share/licenses/vinylclean/"
+    rm -f "$ROOT/build-desktop/app.sqfs"
+    mksquashfs "$APPDIR" "$ROOT/build-desktop/app.sqfs" -root-owned -noappend -comp zstd -quiet
+    cat runtime-x86_64 "$ROOT/build-desktop/app.sqfs" > "$OUT/$1-$VERSION-x86_64.AppImage"
+    chmod +x "$OUT/$1-$VERSION-x86_64.AppImage"
+}
+app_image vinylclean AppRun
+app_image vinylclean-studio AppRun-studio
 
 echo "=== Done ==="
 ls -la "$OUT"

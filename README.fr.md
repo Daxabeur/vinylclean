@@ -37,6 +37,8 @@ Platine → (préampli phono) → carte son USB → Pi : vc-live → sortie de l
 - **Page de réglage bilingue** (anglais / français), synchronisée sur tous les écrans ouverts.
 - **Version de bureau** pour Windows (.exe) et Linux (AppImage), avec **nettoyage de fichiers** (WAV / FLAC) : un fichier,
   plusieurs fichiers ou un dossier entier d'un coup, et un mode **Qualité maximale** (plus lent, hors temps réel).
+- **VinylClean Studio** pour Windows et Linux : voir le son, réparer à la main, placer les pistes, écrire le `.cue` et
+  exporter l'album.
 
 Création originale (« clean-room ») : aucun code d'un logiciel de restauration commercial n'a été utilisé,
 décompilé ou imité. Seules des méthodes publiées sont utilisées ; les sources sont en fin de document.
@@ -593,6 +595,48 @@ joints tout seuls (`.github/workflows/`).
 
 ---
 
+## VinylClean Studio (Windows et Linux)
+
+Un autre programme de la même version, pour les enregistrements déjà faits : **voir** le son, le nettoyer, réparer à la
+main, préparer l'album et l'exporter. Pas de temps réel. `vinylclean-studio-<version>-windows-x64.exe` ou
+`vinylclean-studio-<version>-x86_64.AppImage` ; mets-le dans le même dossier que vinylclean et le bouton **Traitement
+avancé** (en bas de la carte « Nettoyer des fichiers ») l'ouvre. Il marche aussi tout seul.
+
+![VinylClean Studio](studio/screenshot.png)
+
+**Les fichiers d'origine ne sont jamais modifiés.** Tout est une suite d'étapes qu'on peut annuler dans l'historique, gardée
+dans un fichier projet (`Musique/vinylclean/studio/projects`, enregistré tout seul). Une face de 25 minutes en 96 kHz
+s'ouvre en quelques secondes et demande environ 100 Mo de mémoire (le son décodé reste sur le disque tant que le programme est ouvert).
+
+- **Nettoyer** : clics et craquements sur la face, sur toutes les faces ou sur une sélection, avec sa propre force et sa
+  protection. C'est le moteur de « Qualité maximale » (`core/longclean.h`) : même résultat, au bit près. Chaque réparation est un trait
+  rouge : regarde-la, écoute-la, et annule-la si **c'était de la musique**. Les **zones protégées** ne sont changées par rien d'autre que le
+  volume de l'export.
+- **Avant / après / retiré** : lus ensemble, donc passer de l'un à l'autre est immédiat.
+- **Début et fin** : le sillon vide est repéré et laissé de côté, avec de petits fondus ; réglable à la souris.
+- **Réparer à la main** (jusqu'à 50 ms), **retoucher un bruit** dans le spectrogramme (temps × fréquences), **ronflement** 50 / 60 Hz et ses
+  harmoniques (mesuré d'abord), **crêtes saturées**, **grondement**, **équilibre** gauche / droite.
+- **Pistes** : repères placés d'après les blancs, ou d'après les titres et les durées de l'édition, choisie sur
+  **MusicBrainz** ou **Discogs** (ou en collant son lien). Ce sont des drapeaux dans le dessin : fais-les glisser, ajoute-en, écoute à partir de là. Les
+  repères douteux et les durées manquantes sont signalés. Sans Internet, tout peut s'écrire à la main.
+- **`.cue`** écrit tout seul pendant que tu travailles : un fichier par face, ou un seul fichier pour l'album, avec le matériel,
+  le traitement, la date du rip et tes notes en lignes `REM`. Le matériel est gardé dans des profils.
+- **Export** : dossier « Artiste - Album » avec FLAC (tags et pochette dedans) ou WAV, `.cue`, `cover.jpg`, et un `.zip` si tu veux.
+  Volume : le même gain pour tout l'album (−18 LUFS, sans dépasser −1 dB de pic réel), ou des tags ReplayGain, ou rien.
+  **Lot** : plusieurs projets à la suite. Rien n'est jamais écrasé.
+
+Discogs demande un jeton personnel (gratuit, avec un compte) pour chercher et pour les pochettes : écris-le dans la fenêtre,
+il reste dans les réglages de ton ordinateur. MusicBrainz ne demande rien. Seuls ces sites sont contactés, et seulement quand tu cherches. Sous
+Linux, le programme utilise la bibliothèque libcurl du système. *Cette application utilise l'API de Discogs mais n'est ni affiliée à Discogs,
+ni parrainée ou approuvée par Discogs. « Discogs » est une marque de Zink Media, LLC.*
+
+Méthodes : interpolation par moindres carrés avec un modèle d'ordre 1000 estimé sans fenêtre pour les réparations à la main (un trou
+de 2 ms est reconstruit 10 à 18 dB plus près qu'avec l'estimation habituelle, sur deux morceaux d'essai) ; la même avec une contrainte de
+cohérence pour les crêtes saturées ; atténuation spectrale à court terme pour la retouche ; filtres coupe-bande et filtre 24 dB / octave pour le ronflement et le
+grondement ; programmation dynamique entre les blancs et les durées pour les pistes ; ITU-R BS.1770 pour le volume. Tests : `vinylclean-studio-tests`.
+
+---
+
 ## Mesures (banc d'essai)
 
 `bench/` fabrique des musiques synthétiques (8 styles), y ajoute des défauts (dont de vrais clics extraits des silences
@@ -693,6 +737,7 @@ tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, autosens
             usbkey.h, syscheck.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h
 web/        index.html (page de réglage, anglais / français)
 desktop/    version Windows / Linux (vc_desktop.cpp, http_server.*, webview_gtk.h, extra.html, build.sh, packaging/)
+studio/     VinylClean Studio (studio.cpp, server.*, session.*, face.*, ops.*, album.*, audio.*, net.h, page/, tests/)
 .github/    workflows : tests à chaque envoi (ci.yml), .exe + AppImage joints à chaque release (release.yml)
 tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, test_check.cpp, test_strict.cpp (protection maximale), page_test_server.cpp, synth.h
 scripts/    install.sh, kiosk-install.sh, vc-usb, vc-power et vc-update (assistants), services systemd, options par défaut

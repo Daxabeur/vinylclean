@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=VinylClean Studio
+GenericName=Vinyl restoration
+Comment=Restores recordings of vinyl records and prepares the album (tracks, .cue, cover)
+Comment[fr]=Restaure les enregistrements de vinyles et prépare l'album (pistes, .cue, pochette)
+Exec=vinylclean-studio %F
+Icon=vinylclean-studio
+Categories=AudioVideo;Audio;
+MimeType=audio/flac;audio/x-wav;
+Terminal=false

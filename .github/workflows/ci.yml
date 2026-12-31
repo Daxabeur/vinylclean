@@ -46,6 +46,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: ./desktop/build.sh
+      - name: Tests of Studio
+        run: ./build-desktop/lin/vinylclean-studio-tests
       - name: Keep the files
         uses: actions/upload-artifact@v4
         with:

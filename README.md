@@ -36,6 +36,8 @@ Turntable → (phono preamp) → USB sound card → Pi: vc-live → sound card o
 - **Bilingual control page** (English / French), synchronized across all open screens.
 - **Desktop version** for Windows (.exe) and Linux (AppImage), with **file cleaning** (WAV / FLAC): one file, several
   files or a whole folder at once, and a **Maximum quality** mode (slower, not real time).
+- **VinylClean Studio** for Windows and Linux: see the sound, repair by hand, place the tracks, write the `.cue` and
+  export the album.
 
 Original work ("clean-room"): no code from any commercial restoration software was used, decompiled or imitated.
 Only published methods are used; the sources are listed at the end of this document.
@@ -571,6 +573,47 @@ themselves (`.github/workflows/`).
 
 ---
 
+## VinylClean Studio (Windows and Linux)
+
+Another program of the same release, for recordings already made: **see** the sound, clean it, repair by hand, prepare
+the album and export it. Not real time. `vinylclean-studio-<version>-windows-x64.exe` or
+`vinylclean-studio-<version>-x86_64.AppImage`; put it in the same folder as vinylclean and the button **Advanced
+processing** (at the bottom of the "Clean files" card) opens it. It also works alone.
+
+![VinylClean Studio](studio/screenshot.png)
+
+**The original files are never changed.** Everything is a list of steps that can be undone in any order of the history,
+kept in a project file (`Music/vinylclean/studio/projects`, saved by itself). A 25-minute side at 96 kHz opens in a few
+seconds and needs about 100 MB of memory (the decoded sound is kept on the disk while the program is open).
+
+- **Clean**: clicks and crackle on the side, on all sides or on a selection, with its own strength and protection. It is the
+  engine of "Maximum quality" (`core/longclean.h`): same result, bit for bit. Each repair is a red line: look at it, listen
+  to it, and undo it if **it was music**. **Protected zones** are never changed by anything but the volume of the export.
+- **Before / after / removed**: heard together, so changing from one to the other is immediate.
+- **Start and end**: the empty groove is found and left out, with short fades; adjustable with the mouse.
+- **Repair by hand** (up to 50 ms), **retouch a noise** in the spectrogram (time × frequencies), **hum** at 50 / 60 Hz and its
+  harmonics (measured first), **clipped peaks**, **rumble**, left / right **balance**.
+- **Tracks**: marks placed from the silences, or from the titles and durations of the edition, chosen on
+  **MusicBrainz** or **Discogs** (or by pasting its link). They are flags in the drawing: drag them, add some, listen from there. Doubtful
+  marks and missing durations are pointed out. Without Internet, everything can be typed.
+- **`.cue`** written by itself as you work: one file per side, or a single file for the album, with the equipment, the
+  processing, the date of the rip and your notes in `REM` lines. The equipment is kept in profiles.
+- **Export**: folder "Artist - Album" with FLAC (tags and cover inside) or WAV, `.cue`, `cover.jpg`, and a `.zip` if wanted.
+  Volume: the same gain for the whole album (−18 LUFS, never above −1 dB of true peak), or ReplayGain tags, or nothing.
+  **Batch**: several projects in a row. Nothing is ever overwritten.
+
+Discogs asks for a personal token (free, with an account) to search and for the covers: type it in the window; it stays
+in the settings of your computer. MusicBrainz needs nothing. Only these sites are contacted, and only when you search.
+On Linux this uses the libcurl of the system. *This application uses Discogs' API but is not affiliated with, sponsored or
+endorsed by Discogs. "Discogs" is a trademark of Zink Media, LLC.*
+
+Methods: least-squares interpolation with an order-1000 model estimated without a window, for the repairs by hand (a gap of
+2 ms is rebuilt 10 to 18 dB closer than with the usual estimate, on two test pieces); the same with a consistency constraint
+for the clipped peaks; short-time spectral attenuation for the retouching; notches and a 24 dB / octave filter for the hum and the rumble; dynamic
+programming between silences and durations for the tracks; ITU-R BS.1770 for the volume. Tests: `vinylclean-studio-tests`.
+
+---
+
 ## Measurements (bench)
 
 `bench/` makes synthetic music (8 styles), adds damage to it (including real clicks taken from the silent grooves of
@@ -667,6 +710,7 @@ tools/      vc_live.cpp, web_server.*, sha1.h, loudness.h, sidemeter.h, autosens
             usbkey.h, syscheck.h, vc_file.cpp, vc_bench.cpp, wav.h, offline.h
 web/        index.html (control page, English / French)
 desktop/    Windows / Linux version (vc_desktop.cpp, http_server.*, webview_gtk.h, extra.html, build.sh, packaging/)
+studio/     VinylClean Studio (studio.cpp, server.*, session.*, face.*, ops.*, album.*, audio.*, net.h, page/, tests/)
 .github/    workflows: tests on every push (ci.yml), .exe + AppImage attached to each release (release.yml)
 tests/      test_declick.cpp, test_decrackle.cpp, test_loudness.cpp, test_recorder.cpp, test_riaa.cpp, test_antidist.cpp, test_side.cpp, test_drift.cpp, test_check.cpp, test_strict.cpp (maximum protection), page_test_server.cpp, synth.h
 scripts/    install.sh, kiosk-install.sh, vc-usb, vc-power and vc-update (helpers), systemd services, default options
@@ -710,6 +754,10 @@ cd build && ctest
 - J. O. Smith, *Digital Audio Resampling* (bandlimited interpolation, used for the clock drift correction).
 - P. Esquef, M. Karjalainen, V. Välimäki, "Detection of clicks in audio signals using warped linear prediction", 2002
   (tried: `vc-file --warp`; not better than the classic prediction on the test benches, so off by default).
+- L. Marple, "A new autoregressive spectrum analysis algorithm", IEEE TASSP 28(4), 1980 (Studio: repairs by hand).
+- P. Záviška, P. Rajmic, A. Ozerov, L. Rencker, "A Survey and an Extensive Evaluation of Popular Audio Declipping Methods", IEEE JSTSP 15(1), 2021 (Studio: clipped peaks).
+- S. F. Boll, "Suppression of acoustic noise in speech using spectral subtraction", IEEE TASSP 27(2), 1979 (Studio: retouching).
+- MusicBrainz API and Cover Art Archive (MetaBrainz Foundation); Discogs API; Archivo font (Omnibus-Type, SIL OFL 1.1).
 - Xiph.Org, libFLAC (FLAC format, RFC 9639).
 - D. Reid, miniaudio (desktop audio input/output, public domain / MIT-0).
 - I. Fette, A. Melnikov, RFC 6455 "The WebSocket Protocol", 2011; FIPS 180-1 (SHA-1).
