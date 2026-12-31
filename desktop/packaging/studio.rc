@@ -2,8 +2,8 @@
 1 ICON "studio.ico"
 1 RT_MANIFEST "studio.manifest"
 1 VERSIONINFO
-FILEVERSION 1,19,0,0
-PRODUCTVERSION 1,19,0,0
+FILEVERSION 1,19,1,0
+PRODUCTVERSION 1,19,1,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -11,8 +11,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "VinylClean Studio - restoration of vinyl recordings"
       VALUE "ProductName", "VinylClean Studio"
-      VALUE "FileVersion", "1.19.0"
-      VALUE "ProductVersion", "1.19.0"
+      VALUE "FileVersion", "1.19.1"
+      VALUE "ProductVersion", "1.19.1"
       VALUE "LegalCopyright", "MIT License"
     END
   END

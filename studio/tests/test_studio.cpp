@@ -288,6 +288,39 @@ static void testTracks() {
     check(ok && std::fabs(double(m[2].t) / fs - starts[2]) < 7 && m[2].doubt, "Tracks that run into each other: near, and marked as doubtful");
     const auto s = findTracks(*f->src, t.a, t.b, {});
     check(s.size() == 3 && std::fabs(double(s[1].t) / fs - starts[1]) < 0.6, "Without durations: by the silences alone");
+    // A whole album in one file: 4 sides end to end, long silences between them, durations slightly
+    // wrong (a turntable a little slow), some tracks that run into each other.
+    const std::vector<double> da{58, 41, 66, 47, 52, 39, 61, 44, 55, 49, 63, 42};
+    const std::set<size_t> br{3, 6, 9}, joined{2, 5, 8, 11};
+    std::vector<float> y;
+    std::vector<double> st;
+    auto quiet = [&](double sec) { for (size_t i = 0; i < size_t(sec * fs) * 2; ++i) y.push_back(6e-4f * n(g)); };
+    const auto base = music(fs, 70, 40);
+    quiet(6);
+    for (size_t k = 0; k < da.size(); ++k) {
+        if (k == 6) y.insert(y.end(), size_t(12 * fs) * 2, 0.f), quiet(9);   // a true silence, then the groove
+        else if (k) quiet(br.count(k) ? 14 + 5 * double(k) / 3 : joined.count(k) ? 0.1 : 3);
+        st.push_back(double(y.size() / 2) / fs);
+        for (size_t i = 0; i < size_t(da[k] * 1.012 * fs) * 2; ++i) y.push_back(base[i] + 6e-4f * n(g));
+    }
+    quiet(12);
+    const auto al = open(wav("album.wav", y, 44100, 16));
+    const TrimInfo ta = findTrim(*al->src);
+    const auto ma = findTracks(*al->src, ta.a, ta.b, da, br);
+    double worst = 0, worstJ = 0;
+    bool sure = ma.size() == da.size();
+    for (size_t k = 0; sure && k < da.size(); ++k) {
+        const double e = std::fabs(double(ma[k].t) / fs - st[k]);
+        std::printf("      album, track %zu: %.1f s, found %.1f s%s\n", k + 1, st[k], double(ma[k].t) / fs, ma[k].doubt ? " (to check)" : "");
+        (joined.count(k) ? worstJ : worst) = std::max(joined.count(k) ? worstJ : worst, e);
+        if (joined.count(k) != size_t(ma[k].doubt)) sure = false;
+    }
+    check(sure && worst < 0.6 && worstJ < 7, "All the sides in one file: every track found, through the long silences between sides");
+    // No duration at all (frequent): the new sides are put on the longest silences.
+    const auto mu = findTracks(*al->src, ta.a, ta.b, std::vector<double>(8, 0), {2, 4, 6});
+    bool side = mu.size() == 8;
+    for (size_t k = 1; side && k < 4; ++k) side = std::fabs(double(mu[2 * k].t) / fs - st[3 * k]) < 0.6;
+    check(side, "Same file without durations: the new sides are at the longest silences");
 }
 
 static void testLoudness() {

@@ -445,7 +445,7 @@ TrimInfo findTrim(const Source& s) {
     return r;
 }
 
-std::vector<Mark> findTracks(const Source& s, int64_t a, int64_t b, const std::vector<double>& dur) {
+std::vector<Mark> findTracks(const Source& s, int64_t a, int64_t b, const std::vector<double>& dur, const std::set<size_t>& breaks) {
     std::vector<Mark> out{{a, false}};
     const auto L = levels(s);
     const double tenth = double(s.rate / 100) * 10;   // frames per level
@@ -453,7 +453,7 @@ std::vector<Mark> findTracks(const Source& s, int64_t a, int64_t b, const std::v
     const size_t K = dur.size();
     if (i1 - i0 < 50 || K == 1) return out;
     const float thr = percentile(std::vector<float>(L.begin() + i0, L.begin() + i1), 0.6) - 25;
-    struct Cand { double t; double cost; bool doubt; };   // t: seconds from a
+    struct Cand { double t; double cost; bool doubt; double len = 0; bool late = false; };   // t: seconds from a; len: of the silence; late: second choice for the same silence
     std::vector<Cand> cand;
     const double sec = tenth / s.rate, t0 = double(a) / s.rate, T = double(b - a) / s.rate;
     // Silences, and where the sound comes back.
@@ -465,24 +465,51 @@ std::vector<Mark> findTracks(const Source& s, int64_t a, int64_t b, const std::v
         int up = e;
         while (up > i + 1 && L[size_t(up - 1)] > fl + 6) --up;
         const double len = (e - i) * sec, t = std::max(up * sec - 0.3, (i + e) * 0.5 * sec) - t0;
-        if (len >= 0.35 && t > 5 && t < T - 5) cand.push_back({t, len >= 1 ? 0.0 : 1.5, len < 1});
+        if (len >= 0.35 && t > 5 && t < T - 5) cand.push_back({t, len >= 1 ? 0.0 : 1.5, len < 1, len});
+        // Two sides put together: a true silence, then the noise of the groove, then the music. The
+        // place after that noise is proposed too; the durations choose (a soft beginning looks the same).
+        if (len >= 3) {
+            std::vector<float> w;
+            for (int j = std::max(i, e - int(5 / sec)); j < e; ++j) if (L[size_t(j)] > -100) w.push_back(L[size_t(j)]);
+            const float gr = percentile(w, 0.3) + 6;
+            int u2 = e;
+            while (u2 > up && L[size_t(u2 - 1)] > gr) --u2;
+            const double t2 = u2 * sec - 0.3 - t0;
+            if (!w.empty() && t2 > t + 1.5 && t2 > 5 && t2 < T - 5) {
+                // After a true silence (added while editing), the noise of the groove is the likeliest.
+                const bool cut = fl < -100;
+                if (cut) { cand.back().cost += 0.3; cand.back().late = true; }
+                cand.push_back({t2, cut ? 0.0 : 0.3, false, len, !cut});
+            }
+        }
         i = e;
     }
     if (dur.empty()) {
         double last = 0;
-        for (auto& c : cand) if (!c.doubt && c.t - last > 30) { out.push_back({a + int64_t(c.t * s.rate), false}); last = c.t; }
+        for (auto& c : cand) if (!c.doubt && !c.late && c.t - last > 30) { out.push_back({a + int64_t(c.t * s.rate), false}); last = c.t; }
         return out;
     }
-    // Expected places without a silence (tracks that run into each other): the quietest moment near them.
-    double at = 0;
-    for (size_t k = 0; k + 1 < K; ++k) {
-        if (dur[k] <= 0) break;
-        at += dur[k] + 1;
-        const int c0 = std::max(i0, int((t0 + at - 6) / sec)), c1 = std::min(i1, int((t0 + at + 6) / sec));
-        int q = -1;
-        for (int i = c0; i < c1; ++i) if (q < 0 || L[size_t(i)] < L[size_t(q)]) q = i;
-        if (q >= 0) cand.push_back({q * sec - t0, 6, true});
-        if (at < T - 5) cand.push_back({at, 8, true});
+    // Expected places without a silence (tracks that run into each other): the quietest moment near
+    // them. Counted from the start, and again from each silence that can be the start of track k:
+    // over a whole album, the small differences with the durations announced add up.
+    const std::vector<Cand> sil = cand;
+    auto expect = [&](size_t k, double at, size_t most) {
+        for (; k + 1 < K && dur[k] > 0 && most > 0; ++k, --most) {
+            at += dur[k] + 1;
+            if (at >= T - 5) return;
+            const int c0 = std::max(i0, int((t0 + at - 6) / sec)), c1 = std::min(i1, int((t0 + at + 6) / sec));
+            int q = -1;
+            for (int i = c0; i < c1; ++i) if (q < 0 || L[size_t(i)] < L[size_t(q)]) q = i;
+            if (q >= 0) cand.push_back({q * sec - t0, 6, true});
+            cand.push_back({at, 8, true});
+        }
+    };
+    expect(0, 0, K);
+    double at = 0, slack = 0;
+    for (size_t k = 1; k + 1 < K && dur[k - 1] > 0; ++k) {
+        at += dur[k - 1] + 1;
+        slack += 5 + 0.015 * dur[k - 1] + (breaks.count(k) ? 45 : 0);
+        for (auto& c : sil) if (!c.doubt && c.t > at - 0.02 * at - 5 && c.t < at + slack) expect(k, c.t, 3);
     }
     std::sort(cand.begin(), cand.end(), [](const Cand& x, const Cand& y) { return x.t < y.t; });
     // Distance between two marks against the duration announced: a vinyl adds 0 to 5 s of silence.
@@ -491,15 +518,24 @@ std::vector<Mark> findTracks(const Source& s, int64_t a, int64_t b, const std::v
         const double e = len - d, tol = 0.015 * d;
         return (e < -1.5 - tol ? -1.5 - tol - e : e > 6 + tol ? e - 6 - tol : 0.0) + 0.08 * std::fabs(e - 2);
     };
+    // Length of track k - 1, up to track k. Between two sides the silence can last: up to 45 s cost little.
+    // Without a duration, the long silences are preferred there.
+    auto until = [&](size_t k, double len, const Cand& c) {
+        const double d = dur[k - 1];
+        if (d <= 0 && breaks.count(k)) return fit(len, d) + std::max(0.0, 1 - c.len / 8);
+        if (!breaks.count(k)) return fit(len, d);
+        const double e = len - d;
+        return e <= 6 ? fit(len, d) : fit(d + 6, d) + 0.02 * (e - 6) + std::max(0.0, e - 45);
+    };
     const size_t M = cand.size();
     std::vector<std::vector<double>> D(K, std::vector<double>(M, 1e18));
     std::vector<std::vector<int>> from(K, std::vector<int>(M, -1));
     for (size_t k = 1; k < K; ++k)
         for (size_t j = 0; j < M; ++j) {
-            if (k == 1) { D[k][j] = fit(cand[j].t, dur[0]) + cand[j].cost; continue; }
+            if (k == 1) { D[k][j] = until(1, cand[j].t, cand[j]) + cand[j].cost; continue; }
             for (size_t i = 0; i < j; ++i) {
                 if (D[k - 1][i] > 1e17 || cand[j].t - cand[i].t < 5) continue;
-                const double v = D[k - 1][i] + fit(cand[j].t - cand[i].t, dur[k - 1]) + cand[j].cost;
+                const double v = D[k - 1][i] + until(k, cand[j].t - cand[i].t, cand[j]) + cand[j].cost;
                 if (v < D[k][j]) { D[k][j] = v; from[k][j] = int(i); }
             }
         }
@@ -516,7 +552,7 @@ std::vector<Mark> findTracks(const Source& s, int64_t a, int64_t b, const std::v
     for (size_t k = 1; k < K; ++k) {
         const Cand& c = cand[size_t(pick[k])];
         const double e = dur[k - 1] > 0 ? c.t - prev - dur[k - 1] : 0;
-        out.push_back({a + int64_t(c.t * s.rate), c.doubt || e < -4 || e > 9});
+        out.push_back({a + int64_t(c.t * s.rate), c.doubt || e < -4 || e > (breaks.count(k) ? 45 : 9)});
         prev = c.t;
     }
     return out;

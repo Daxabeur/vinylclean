@@ -689,7 +689,10 @@ function addMark() { const v = Math.round(player.on ? player.now() : sel ? sel.a
 const findMarks = attempt(async (faces, label, o) => {   // from the silences and the durations known
   await sync();
   const got = new Map();
-  for (const f of faces) got.set(f.id, (await api("tracks", {face: f.id, durations: marksSorted(f).map(x => x.m.dur || 0)})).marks);
+  for (const f of faces) {
+    const m = marksSorted(f).map(x => x.m), breaks = m.map((x, i) => i && x.side && m[i - 1].side && x.side !== m[i - 1].side ? i : 0).filter(Boolean);
+    got.set(f.id, (await api("tracks", {face: f.id, durations: m.map(x => x.dur || 0), breaks})).marks);
+  }
   await commit(label || t("h.findMarks"), () => {
     for (const f of doc.faces) {
       const g = got.get(f.id); if (!g) continue;
@@ -698,22 +701,43 @@ const findMarks = attempt(async (faces, label, o) => {   // from the silences an
     }
   }, o);
 });
-// Tracks of an edition → sides of the project.
-function share(r) {
-  const F = doc.faces, tr = r.tracks, sides = [...new Set(tr.map(x => x.side).filter(Boolean))].sort((a, b) => a.length - b.length || (a < b ? -1 : 1)), out = F.map(() => []);
-  if (sides.length) { for (const x of tr) { const i = sides.indexOf(x.side); if (i >= 0 && i < F.length) out[i].push(x); } return {out, sides: sides.length}; }
-  let i = 0, left = F.length ? (F[0].trim.b - F[0].trim.a) / F[0].src.rate : 0;   // no side written: by the length of the sides
-  for (const x of tr) { const d = x.dur || 200; if (out[i] && out[i].length && left < d * .7 && i + 1 < F.length) { ++i; left = (F[i].trim.b - F[i].trim.a) / F[i].src.rate; } if (out[i]) out[i].push(x); left -= d + 2; }
+// Tracks of an edition → files of the project. merged: a file holds several sides, one after the other.
+const keptOf = f => (f.trim.b - f.trim.a) / f.src.rate, sumOf = l => l.reduce((n, x) => n + (x.dur || 200) + 2, 0);
+function sidesOf(r) { const names = [...new Set(r.tracks.map(x => x.side).filter(Boolean))].sort((a, b) => a.length - b.length || (a < b ? -1 : 1)); return names.map(n => r.tracks.filter(x => x.side === n)); }
+function share(r, merged) {
+  const D = doc.faces, S = sidesOf(r), out = D.map(() => []);
+  if (S.length && !merged) { S.forEach((l, i) => { if (i < D.length) out[i] = l; }); return {out, sides: S.length}; }
+  if (D.length === 1) return {out: [r.tracks], sides: S.length};
+  if (S.length) {   // the cut into files whose lengths are the nearest
+    let best = null;
+    const go = (f, s, cost, cut) => {
+      if (best && cost >= best.cost) return;
+      if (f === D.length) { if (s === S.length) best = {cost, cut}; return; }
+      for (let e = s; e <= S.length; ++e) go(f + 1, e, cost + Math.abs(keptOf(D[f]) - sumOf(S.slice(s, e).flat())), [...cut, [s, e]]);
+    };
+    go(0, 0, 0, []);
+    if (best) best.cut.forEach(([a, b], i) => { out[i] = S.slice(a, b).flat(); });
+    return {out, sides: S.length};
+  }
+  let i = 0, left = D.length ? keptOf(D[0]) : 0;   // no side written: by the length of the files
+  for (const x of r.tracks) { const d = x.dur || 200; if (out[i] && out[i].length && left < d * .7 && i + 1 < D.length) { ++i; left = keptOf(D[i]); } if (out[i]) out[i].push(x); left -= d + 2; }
   return {out, sides: 0};
 }
+// Fewer files than sides: are they several sides put together? By their length.
+function looksMerged(r) {
+  const D = doc.faces, S = sidesOf(r);
+  if (!D.length || D.length >= S.length) return false;
+  const all = D.reduce((n, f) => n + keptOf(f), 0);
+  return r.tracks.every(x => x.dur) ? all > (sumOf(S.slice(0, D.length).flat()) + sumOf(r.tracks)) / 2 : all > D.length * 28 * 60;
+}
 const applyRelease = attempt(async (r, o) => {
-  const {out, sides} = share(r);
+  const {out, sides} = share(r, o.merged), alone = doc.faces.length === 1;
   await commit(t("h.release"), () => {
     Object.assign(doc.album, {artist: r.artist, title: r.title, year: r.year, label: r.label, catno: r.catno, release: {src: r.src, id: r.id, url: r.url}});
     if (r.genre) doc.album.genre = r.genre;
-    doc.faces.forEach((f, i) => { if (out[i].length) f.marks = out[i].map(x => ({t: f.trim.a, title: x.title, artist: x.artist, dur: x.dur, doubt: true})); });
+    doc.faces.forEach((f, i) => { if (out[i].length) f.marks = out[i].map(x => ({t: f.trim.a, title: x.title, artist: x.artist, dur: x.dur, side: x.side || "", doubt: true})); if (alone) f.whole = !!o.merged; });
   }, {key: "edition" + r.id});
-  if (sides && sides !== doc.faces.length) toast(t("sidesDiffer", sides, doc.faces.length), true);
+  if (sides && !o.merged && sides !== doc.faces.length) toast(t("sidesDiffer", sides, doc.faces.length), true);
   await findMarks(doc.faces.filter((f, i) => out[i].length && !missing.has(f.id)), t("h.release"), {key: "edition" + r.id, merge: true});
   if (o.cover && r.cover) try { await setCover(await api("fetch_cover", {url: r.cover})); } catch (e) { toast(t("noCover", errText(e.message)), true); }
   tool = "tracks"; ui(); draw.over();
@@ -819,8 +843,8 @@ const saveAs = attempt(async () => {
 function searchDialog() {
   const a = doc.album, ar = EL("input", {value: a.artist}), al = EL("input", {value: a.title}), link = EL("input", {placeholder: "https://www.discogs.com/release/… , https://musicbrainz.org/release/…"}), tok = EL("input", {type: "password", autocomplete: "off", placeholder: settings.hasToken ? t("tokenSet") : ""}), vin = EL("input", {type: "checkbox", checked: true}), cov = EL("input", {type: "checkbox", checked: true}), out = EL("div", {});
   let src = settings.source || "mb";
-  const seg = EL("div", {class: "seg"}), tokBox = EL("div", {class: "f"}, EL("label", {}, t("token")), EL("div", {class: "row", style: "flex-wrap:nowrap"}, tok, EL("button", {onclick: attempt(async () => { await api("settings", {discogsToken: tok.value.trim()}); settings.hasToken = !!tok.value.trim(); tok.value = ""; tok.placeholder = settings.hasToken ? t("tokenSet") : ""; toast(t("tokenSaved")); })}, t("save"))), EL("p", {class: "note"}, t("tokenHelp"), " ", EL("a", {href: "https://www.discogs.com/settings/developers", target: "_blank", rel: "noreferrer"}, "discogs.com/settings/developers")));
-  const paint = () => { seg.replaceChildren(...[["mb", "MusicBrainz"], ["discogs", "Discogs"]].map(([k, l]) => EL("button", {class: src === k ? "on" : "", onclick: () => { src = settings.source = k; api("settings", {source: k}).catch(() => {}); paint(); }}, l))); tokBox.hidden = src !== "discogs"; };
+  const from = EL("div", {class: "seg"}), tokBox = EL("div", {class: "f"}, EL("label", {}, t("token")), EL("div", {class: "row", style: "flex-wrap:nowrap"}, tok, EL("button", {onclick: attempt(async () => { await api("settings", {discogsToken: tok.value.trim()}); settings.hasToken = !!tok.value.trim(); tok.value = ""; tok.placeholder = settings.hasToken ? t("tokenSet") : ""; toast(t("tokenSaved")); })}, t("save"))), EL("p", {class: "note"}, t("tokenHelp"), " ", EL("a", {href: "https://www.discogs.com/settings/developers", target: "_blank", rel: "noreferrer"}, "discogs.com/settings/developers")));
+  const paint = () => { from.replaceChildren(...[["mb", "MusicBrainz"], ["discogs", "Discogs"]].map(([k, l]) => EL("button", {class: src === k ? "on" : "", onclick: () => { src = settings.source = k; api("settings", {source: k}).catch(() => {}); paint(); }}, l))); tokBox.hidden = src !== "discogs"; };
   paint();
   const wait = () => out.replaceChildren(EL("p", {class: "note"}, t("searching")));
   const fail = e => out.replaceChildren(EL("p", {class: "bad"}, errText(e.message)));
@@ -828,12 +852,19 @@ function searchDialog() {
   const show = async q => {
     wait();
     try {
-      const {release: r} = await api("release", q), {out: sh, sides} = share(r), none = r.tracks.filter(x => !x.dur).length;
-      out.replaceChildren(EL("div", {class: "f"}, EL("h3", {}, r.artist + " – " + r.title), EL("p", {class: "note"}, [r.year, r.country, r.label, r.catno, r.format].filter(Boolean).join(" · ")),
-        sides && sides !== doc.faces.length ? EL("p", {class: "warn"}, t("sidesDiffer", sides, doc.faces.length)) : null, none ? EL("p", {class: "warn"}, t("noDuration", none)) : null,
-        EL("div", {class: "res"}, EL("table", {class: "tl"}, r.tracks.map(x => EL("tr", {}, EL("td", {}, x.pos), EL("td", {}, x.title + (x.artist ? " – " + x.artist : "")), EL("td", {}, x.dur ? time(x.dur, 0) : "?"))))),
-        EL("label", {class: "check"}, cov, EL("span", {}, r.cover ? t("withCover") : t("noCoverHere"))), credit(r),
-        EL("button", {class: "main", disabled: !r.tracks.length || !doc.faces.length || !sh.some(x => x.length), onclick: () => { $("dlg").close(); applyRelease(r, {cover: cov.checked}); }}, t("useEdition"))));
+      const {release: r} = await api("release", q), none = r.tracks.filter(x => !x.dur).length, sides = sidesOf(r).length, n = doc.faces.length;
+      let merged = looksMerged(r);
+      const body = EL("div", {class: "f"}), fill = () => {
+        const used = new Set(share(r, merged).out.flat());
+        body.replaceChildren(...[
+          n && n < sides ? F(t(n === 1 ? "myFile" : "myFiles"), seg(merged, [[true, t(n === 1 ? "allInOne" : "severalSides")], [false, t(n === 1 ? "oneSideOnly" : "oneSideEach")]], v => { merged = v; fill(); })) : null,
+          sides && !merged && sides !== n ? EL("p", {class: "warn"}, t("sidesDiffer", sides, n)) : null, none ? EL("p", {class: "warn"}, t("noDuration", none)) : null,
+          EL("div", {class: "res"}, EL("table", {class: "tl"}, r.tracks.map(x => EL("tr", {class: used.has(x) ? "" : "unused"}, EL("td", {}, x.pos), EL("td", {}, x.title + (x.artist ? " – " + x.artist : "")), EL("td", {}, x.dur ? time(x.dur, 0) : "?"))))),
+          EL("label", {class: "check"}, cov, EL("span", {}, r.cover ? t("withCover") : t("noCoverHere"))), credit(r),
+          EL("button", {class: "main", disabled: !used.size, onclick: () => { $("dlg").close(); applyRelease(r, {cover: cov.checked, merged}); }}, t("useEdition"))].filter(Boolean));
+      };
+      fill();
+      out.replaceChildren(EL("div", {class: "f"}, EL("h3", {}, r.artist + " – " + r.title), EL("p", {class: "note"}, [r.year, r.country, r.label, r.catno, r.format].filter(Boolean).join(" · ")), body));
     } catch (e) { fail(e); }
   };
   const go = async () => {
@@ -845,7 +876,7 @@ function searchDialog() {
       if (src === "discogs" && l.length) out.append(EL("p", {class: "note"}, EL("a", {href: "https://www.discogs.com/search/?type=release&q=" + encodeURIComponent(ar.value + " " + al.value), target: "_blank"}, "Data provided by Discogs."), " ", t("discogsNote")));
     } catch (e) { fail(e); }
   };
-  const d = dialog(t("findEdition"), seg, tokBox, EL("div", {class: "two"}, EL("div", {class: "f"}, EL("label", {}, t("artist")), ar), EL("div", {class: "f"}, EL("label", {}, t("album")), al)), EL("div", {class: "f"}, EL("label", {}, t("orLink")), link),
+  const d = dialog(t("findEdition"), from, tokBox, EL("div", {class: "two"}, EL("div", {class: "f"}, EL("label", {}, t("artist")), ar), EL("div", {class: "f"}, EL("label", {}, t("album")), al)), EL("div", {class: "f"}, EL("label", {}, t("orLink")), link),
     EL("div", {class: "row"}, EL("label", {class: "check", style: "flex:1;align-items:center"}, vin, EL("span", {}, t("vinylOnly"))), EL("button", {class: "main", style: "flex:0 0 auto", onclick: go}, t("search"))), out, [[t("close"), null]]);
   for (const i of [ar, al, link]) i.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
   d.querySelector("input").focus();
@@ -1004,7 +1035,7 @@ function ui() {
   $("tools").scrollTop = scroll;
   const cur = $("tools").querySelector(".hist .on"), box = $("tools").querySelector(".hist"); if (cur) box.scrollTop = cur.offsetTop - box.offsetTop - box.clientHeight + 60;
   // Sides.
-  $("faces").replaceChildren(...(any ? [...doc.faces.map(f => EL("button", {role: "tab", class: (f === face || (face && f.id === face.id) ? "on" : "") + (missing.has(f.id) ? " bad" : ""), "aria-selected": String(!!face && f.id === face.id), title: f.src.path, onclick: () => showFace(f.id), ondblclick: () => faceDialog(f)}, t("side", f.letter))), EL("button", {title: t("openSides"), "aria-label": t("openSides"), onclick: askFiles}, "+"), face ? EL("button", {class: "quiet", onclick: () => faceDialog(face)}, "…") : null].filter(Boolean) : []));
+  $("faces").replaceChildren(...(any ? [...doc.faces.map(f => EL("button", {role: "tab", class: (f === face || (face && f.id === face.id) ? "on" : "") + (missing.has(f.id) ? " bad" : ""), "aria-selected": String(!!face && f.id === face.id), title: f.src.path, onclick: () => showFace(f.id), ondblclick: () => faceDialog(f)}, f.whole && doc.faces.length === 1 ? t("wholeRecord") : t("side", f.letter))), EL("button", {title: t("openSides"), "aria-label": t("openSides"), onclick: askFiles}, "+"), face ? EL("button", {class: "quiet", onclick: () => faceDialog(face)}, "…") : null].filter(Boolean) : []));
   // Bar.
   $("modes").replaceChildren(...[["time", "M6 3v14M14 3v14M8 10h4"], ["freq", "M3.500 5.500h13v9h-13z"], ["pan", "M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3"]].map(([k, d]) => EL("button", {class: "ico" + (drag === k ? " on" : ""), title: t("drag." + k), "aria-label": t("drag." + k), "aria-pressed": String(drag === k), onclick: () => { drag = k; ui(); }}, SVG(d, 18))));
   $("undo").replaceChildren(SVG("M8 3 4 7l4 4M4 7h7a4.500 4.500 0 0 1 0 9H8", 18)); $("redo").replaceChildren(SVG("m12 3 4 4-4 4M16 7H9a4.500 4.500 0 0 0 0 9h3", 18));

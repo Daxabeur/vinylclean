@@ -596,6 +596,7 @@ seconds and needs about 100 MB of memory (the decoded sound is kept on the disk 
 - **Tracks**: marks placed from the silences, or from the titles and durations of the edition, chosen on
   **MusicBrainz** or **Discogs** (or by pasting its link). They are flags in the drawing: drag them, add some, listen from there. Doubtful
   marks and missing durations are pointed out. Without Internet, everything can be typed.
+  A single file with **all the sides** end to end works too (since 1.19.1): the choice is asked with the edition.
 - **`.cue`** written by itself as you work: one file per side, or a single file for the album, with the equipment, the
   processing, the date of the rip and your notes in `REM` lines. The equipment is kept in profiles.
 - **Export**: folder "Artist - Album" with FLAC (tags and cover inside) or WAV, `.cue`, `cover.jpg`, and a `.zip` if wanted.

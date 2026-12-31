@@ -670,9 +670,11 @@ int main(int argc, char** argv) {
         if (p == "/api/trim") { const TrimInfo t = findTrim(*f->src); return Reply::json(Json::object().set("a", t.a).set("b", t.b).dump()); }
         if (p == "/api/tracks") {
             std::vector<double> d;
+            std::set<size_t> br;
+            for (size_t i = 0; i < j["breaks"].size(); ++i) br.insert(size_t(j["breaks"][i].i64()));
             for (size_t i = 0; i < j["durations"].size(); ++i) d.push_back(j["durations"][i].num());
             Json a = Json::array();
-            for (auto& m : findTracks(*f->src, st->trimA, st->trimB, d)) a.push(Json::object().set("t", m.t).set("doubt", m.doubt));
+            for (auto& m : findTracks(*f->src, st->trimA, st->trimB, d, br)) a.push(Json::object().set("t", m.t).set("doubt", m.doubt));
             return Reply::json(Json::object().set("marks", a).dump());
         }
         return Reply::error("not_found", 404);

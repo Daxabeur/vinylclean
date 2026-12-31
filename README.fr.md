@@ -619,6 +619,7 @@ s'ouvre en quelques secondes et demande environ 100 Mo de mémoire (le son déco
 - **Pistes** : repères placés d'après les blancs, ou d'après les titres et les durées de l'édition, choisie sur
   **MusicBrainz** ou **Discogs** (ou en collant son lien). Ce sont des drapeaux dans le dessin : fais-les glisser, ajoute-en, écoute à partir de là. Les
   repères douteux et les durées manquantes sont signalés. Sans Internet, tout peut s'écrire à la main.
+  Un seul fichier avec **toutes les faces** à la suite marche aussi (depuis la 1.19.1) : le choix est demandé avec l'édition.
 - **`.cue`** écrit tout seul pendant que tu travailles : un fichier par face, ou un seul fichier pour l'album, avec le matériel,
   le traitement, la date du rip et tes notes en lignes `REM`. Le matériel est gardé dans des profils.
 - **Export** : dossier « Artiste - Album » avec FLAC (tags et pochette dedans) ou WAV, `.cue`, `cover.jpg`, et un `.zip` si tu veux.

@@ -6,6 +6,7 @@
 #include "face.h"
 
 #include <functional>
+#include <set>
 
 namespace vcs {
 
@@ -36,6 +37,8 @@ struct TrimInfo { int64_t a = 0, b = 0; };
 TrimInfo findTrim(const Source& s);
 struct Mark { int64_t t = 0; bool doubt = false; };
 // Start of each track inside [a, b). durations (s, 0 = unknown): of the tracks expected on this side; empty = by the silences alone.
-std::vector<Mark> findTracks(const Source& s, int64_t a, int64_t b, const std::vector<double>& durations);
+// breaks: tracks that begin another side of the record, when the file holds several sides end to end
+// (the silence before them can be long).
+std::vector<Mark> findTracks(const Source& s, int64_t a, int64_t b, const std::vector<double>& durations, const std::set<size_t>& breaks = {});
 
 } // namespace vcs

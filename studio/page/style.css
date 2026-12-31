@@ -167,6 +167,7 @@ dialog .foot button { min-height: 38px; }
 .tl td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .tl td:first-child, .tl td:last-child { color: var(--dim); white-space: nowrap; }
 .tl td:last-child { text-align: right; }
+.tl .unused { opacity: .4; }
 .keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; }
 .keys dt { font-weight: 600; }
 @media (max-width: 1180px) { #tools { width: 176px; } #panel { width: 280px; } #levels, .vol label { display: none; } }
