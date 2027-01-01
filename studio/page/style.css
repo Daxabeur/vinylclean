@@ -78,6 +78,10 @@ main { flex: 1; display: flex; min-height: 0; }
 #empty .recent button { text-align: left; background: var(--p1); }
 body.drag #center::after { content: attr(data-drop); position: absolute; inset: 10px; z-index: 20; display: grid; place-items: center; border: 2px dashed var(--acc); border-radius: 8px; background: rgba(18,24,27,.86); font-size: 22px; font-weight: 600; }
 
+#grip { flex: none; width: 9px; margin: 0 -4px; z-index: 5; cursor: ew-resize; touch-action: none; position: relative; outline: none; }
+#grip::after { content: ""; position: absolute; top: 50%; left: 3px; width: 3px; height: 44px; margin-top: -22px; border-radius: 2px; background: var(--line); }
+#grip:hover::after, #grip:focus-visible::after, #grip.on::after { background: var(--acc); }
+.where { text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
 #panel { width: 306px; flex: none; background: var(--p1); border-left: 1px solid var(--line); display: flex; flex-direction: column; overflow-y: auto; }
 #tool { flex: 1; padding: 14px 16px; display: flex; flex-direction: column; gap: 13px; }
 #tool h2, dialog h2 { font-size: 17px; font-weight: 700; font-stretch: 85%; }
@@ -110,7 +114,7 @@ body.drag #center::after { content: attr(data-drop); position: absolute; inset: 
 .trk input { padding: 4px 6px; background: transparent; border-color: transparent; }
 .trk input:hover, .trk input:focus { background: var(--well); border-color: var(--line); }
 .trk .sub { grid-column: 2 / 5; display: flex; justify-content: space-between; gap: 8px; color: var(--dim); font-size: 12px; padding-left: 7px; }
-.cue { background: var(--well); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; white-space: pre; overflow: auto; max-height: 260px; font: 12px/1.45 ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; user-select: text; -webkit-user-select: text; margin: 0; }
+.cue { background: var(--well); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; white-space: pre; overflow: auto; height: 260px; min-height: 90px; resize: vertical; font: 12px/1.45 ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; user-select: text; -webkit-user-select: text; margin: 0; }
 .coverBox { display: flex; gap: 10px; align-items: center; }
 .coverBox img, .coverBox .none { width: 92px; height: 92px; flex: none; object-fit: cover; background: var(--well); border: 1px solid var(--line); display: grid; place-items: center; color: var(--dim); font-size: 12px; text-align: center; }
 #repair { padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 9px; border-top: 1px solid var(--line); }
@@ -171,5 +175,5 @@ dialog .foot button { min-height: 38px; }
 .keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; }
 .keys dt { font-weight: 600; }
 @media (max-width: 1180px) { #tools { width: 176px; } #panel { width: 280px; } #levels, .vol label { display: none; } }
-@media (max-width: 860px) { body { overflow: auto; } main { flex-wrap: wrap; } #tools, #panel { width: 100%; } #center { min-height: 620px; flex: 1 1 100%; order: -1; } }
+@media (max-width: 860px) { body { overflow: auto; } main { flex-wrap: wrap; } #tools, #panel { width: 100% !important; } #grip { display: none; } #center { min-height: 620px; flex: 1 1 100%; order: -1; } }
 @media (prefers-reduced-motion: no-preference) { .pbar i { transition: width .2s linear; } }

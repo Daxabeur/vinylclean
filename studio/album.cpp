@@ -267,6 +267,30 @@ AlbumPlan planAlbum(const Json& doc, const std::vector<FaceRef>& faces, const Ga
     return p;
 }
 
+AlbumPlan planOriginals(const Json& doc, const std::vector<FaceRef>& faces) {
+    Json d = doc;
+    Json out = d["out"];
+    out.set("mode", "faces");
+    d.set("out", out);
+    AlbumPlan p = planAlbum(d, faces);
+    std::string dir;
+    for (size_t i = 0; i < p.files.size() && i < faces.size(); ++i) {
+        AlbumFile& f = p.files[i];
+        const auto path = vcd::u8((*faces[i].doc)["src"]["path"].str());
+        const std::string parent = vcd::fromPath(path.parent_path());
+        if (i && parent != dir) p.warnings.push_back("cue_apart");
+        dir = parent;
+        f.name = vcd::fromPath(path.filename());
+        std::string x = vcd::fromPath(path.extension());
+        for (auto& c : x) c = char(std::tolower(static_cast<unsigned char>(c)));
+        f.type = x == ".flac" ? "FLAC" : "WAVE";
+        // Times from the start of the recording; the first track begins with it.
+        for (size_t k = 1; k < f.tracks.size(); ++k) f.tracks[k].at += faces[i].st->trimA;
+        if (faces.size() == 1) p.cueName = vcd::fromPath(path.stem()) + ".cue";   // (found by the players next to its file)
+    }
+    return p;
+}
+
 std::string planCue(const Json& doc, const AlbumPlan& p, const GainPlan* g) {
     auto rem = remLines(doc["album"]);
     if (g && g->albumLufs > -100) { rem.push_back("REPLAYGAIN_ALBUM_GAIN " + gainText(-18 - g->albumLufs)); rem.push_back("REPLAYGAIN_ALBUM_PEAK " + peakText(g->albumPeak)); }

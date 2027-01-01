@@ -772,6 +772,29 @@ const doExport = attempt(async () => {
   settings.out = {...doc.out}; api("settings", {out: settings.out}).catch(() => {});
   exported(await job("export", {}, t("j.export")));
 });
+let cueOwn = true;   // the .cue alone: for the recordings themselves, or for the files exported from here
+const cueDialog = attempt(async (dir = "") => {
+  if (!doc.faces.length || lacking()) return;
+  await sync();
+  const body = EL("div", {class: "f"});
+  let r;
+  const look = async () => {
+    r = await api("cue", {look: true, originals: cueOwn, dir});
+    body.replaceChildren(F(t("cueFor"), seg(cueOwn, [[true, t("cueOwn")], [false, t("cueExported")]], v => { cueOwn = v; dir = ""; attempt(look)(); })), note(t(cueOwn ? "cueOwnNote" : "cueExportedNote")),
+      ...r.warnings.map(w => { const [k, a] = w.split(":"); return EL("p", {class: "warn"}, t("w." + k, a || "")); }),
+      F(t("folder"), EL("button", {class: "where", title: r.dir, onclick: async () => { const p = await browse("dir", t("destination"), r.dir); cueDialog(p ? p[0] : dir); }}, "\u200e" + r.dir)),
+      EL("p", {}, r.name), EL("pre", {class: "cue"}, r.cue.replaceAll("\r", "")));
+  };
+  const save = async replace => {
+    const x = await api("cue", {originals: cueOwn, dir: r.dir, replace});
+    dialog(t("cueSaved"), EL("p", {}, x.dir), EL("p", {}, x.name), [[t("openFolder"), () => api("reveal", {path: x.dir})], [t("close"), null, true]]);
+  };
+  await look();
+  dialog(t("cueOnly"), body, [[t("cancel"), null], [t("saveCue"), async () => {
+    if (!r.exists) return save(false);
+    dialog(t("cueOnly"), EL("p", {}, t("cueThere", r.name)), [[t("cancel"), null], [t("replaceIt"), () => save(true), true]]);
+  }, true]]);
+});
 const exported = r =>
   dialog(t("exported"), EL("p", {}, r.dir), r.zip ? EL("p", {}, r.zip) : null,
     EL("p", {class: "note"}, r.files.join(" · ")), Math.abs(r.gain) > .005 ? EL("p", {}, t("gainUsed", db(r.gain, 2))) : null, r.lowered ? EL("p", {class: "warn"}, t("lowered")) : null,
@@ -787,7 +810,7 @@ function dialog(title, ...parts) {
   return d;
 }
 // Files of this computer. kind: "audio" (several), "project", "image", "dir".
-async function browse(kind, title) {
+async function browse(kind, title, start = "") {
   return new Promise(done => {
     const list = EL("div", {class: "list"}), roots = EL("div", {class: "roots"}), path = EL("div", {class: "path"}), picked = new Set();
     let here = "", result = null;
@@ -809,8 +832,9 @@ async function browse(kind, title) {
     if (kind === "audio") buttons.push([t("open"), () => { if (!picked.size) { toast(t("pickFiles")); return false; } result = [...picked].sort(); }, true]);
     if (kind === "dir") buttons.push([t("chooseFolder"), () => { result = [here]; }, true]);
     const d = dialog(title, path, EL("div", {class: "fb"}, roots, list), kind === "audio" ? EL("p", {class: "note"}, t("several")) : null, buttons);
-    d.addEventListener("close", () => done(result), {once: true});
-    go();
+    const closed = () => { if (d.open) return; d.removeEventListener("close", closed); done(result); };   // (open: it was the window before this one)
+    d.addEventListener("close", closed);
+    go(start);
   });
 }
 const askFiles = async () => { const p = await browse("audio", t("openSides")); if (p) openFiles(p); };
@@ -976,7 +1000,8 @@ const TOOLS = {
           EL("div", {class: "sub"}, EL("span", {class: outside ? "bad" : m.doubt ? "warn" : ""}, outside ? t("outside") : m.doubt ? t("toCheck") : ""), EL("span", {class: m.dur && Math.abs(diff) > 9 ? "warn" : ""}, time(Math.max(0, len), 0) + (m.dur ? " / " + time(m.dur, 0) : doc.album.release ? " / ?" : ""))),
           i === track ? EL("div", {class: "sub", style: "padding:0"}, EL("input", {value: m.artist || "", placeholder: t("artistOf", doc.album.artist || "…"), oninput: e => commit(t("h.title"), () => { face.marks[i].artist = e.target.value; }, {key: "a" + face.id + i, typing: true})}), m.doubt ? EL("button", {style: "flex:none", onclick: () => commit(t("h.checked"), () => { face.marks[i].doubt = false; })}, t("isRight")) : null) : null);
       })) : note(t("noTracks")),
-      s.length ? note(t("tracksNote")) : null, F(t("cueNow"), EL("pre", {class: "cue", id: "cueText"}, planNow ? planNow.cue.replaceAll("\r", "") : ""))];
+      s.length ? note(t("tracksNote")) : null, F(t("cueNow"), EL("pre", {class: "cue", id: "cueText"}, planNow ? planNow.cue.replaceAll("\r", "") : "")),
+      EL("button", {disabled: lacking(), onclick: () => cueDialog()}, t("cueOnly"))];
   },
   album() {
     const a = () => doc.album, eq = () => doc.album.equip, prof = settings.profiles || [], keep = () => { settings.equip = {...eq()}; clearTimeout(keep.t); keep.t = setTimeout(() => api("settings", {equip: settings.equip}).catch(() => {}), 600); };
@@ -1002,7 +1027,7 @@ const TOOLS = {
       EL("label", {class: "check"}, EL("input", {type: "checkbox", checked: o.zip, onchange: e => set("zip", e.target.checked)}), EL("span", {}, t("alsoZip"))),
       F(t("destination"), EL("button", {style: "text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap", title: o.dir || dirs.albums, onclick: async () => { const p = await browse("dir", t("destination")); if (p) set("dir", p[0]); }}, (o.dir || dirs.albums || "").split(/[\\/]/).slice(-2).join("/"))),
       EL("div", {class: "f", id: "warnings"}, warnings()), KV(t("folder"), EL("span", {id: "folderName"}, planNow ? planNow.folder : "")),
-      EL("button", {class: "main", disabled: lacking(), onclick: doExport}, t("export")), F(t("cueNow"), EL("pre", {class: "cue", id: "cueText"}, planNow ? planNow.cue.replaceAll("\r", "") : ""))];
+      EL("button", {class: "main", disabled: lacking(), onclick: doExport}, t("export")), EL("button", {disabled: lacking(), onclick: () => cueDialog()}, t("cueOnly")), F(t("cueNow"), EL("pre", {class: "cue", id: "cueText"}, planNow ? planNow.cue.replaceAll("\r", "") : ""))];
   },
   batch() {
     const q = TOOLS.queue || (TOOLS.queue = []);
@@ -1041,6 +1066,7 @@ function ui() {
   $("undo").replaceChildren(SVG("M8 3 4 7l4 4M4 7h7a4.500 4.500 0 0 1 0 9H8", 18)); $("redo").replaceChildren(SVG("m12 3 4 4-4 4M16 7H9a4.500 4.500 0 0 0 0 9h3", 18));
   $("undo").disabled = hi <= 0; $("redo").disabled = hi >= hist.length - 1;
   for (const [id, k] of [["undo", "undo"], ["redo", "redo"]]) { $(id).title = t(k); $(id).setAttribute("aria-label", t(k)); }
+  $("grip").title = t("panelGrip"); $("grip").setAttribute("aria-label", t("panelGrip"));
   $("fileInfo").replaceChildren(...(face ? [EL("strong", {title: face.src.path}, face.src.name), EL("span", {}, `${face.src.bits} bits, ${num(face.src.rate / 1000, face.src.rate % 1000 ? 1 : 0)} kHz, ${time(face.src.frames / face.src.rate, 0)}`), EL("span", {}, t("intact"))] : []));
   $("goExport").disabled = !open;
   // Panel.
@@ -1098,7 +1124,7 @@ function faceDialog(f) {
 }
 function closeMenus() { document.querySelectorAll("#menus .drop").forEach(e => e.remove()); }
 function menus() {
-  const all = [["file", [["openSides", askFiles, "Ctrl+O"], ["openProject", askProject], ["newProject", newProject], null, ["saveAs", saveAs, "", () => doc.faces.length], ["export", () => { tool = "export"; ui(); }, "Ctrl+E", () => face], null, ["quit", () => { api("quit", {}).catch(() => {}); saved(""); document.body.replaceChildren(EL("p", {style: "padding:40px;font-size:18px"}, t("bye"))); window.close(); }]]],
+  const all = [["file", [["openSides", askFiles, "Ctrl+O"], ["openProject", askProject], ["newProject", newProject], null, ["saveAs", saveAs, "", () => doc.faces.length], ["export", () => { tool = "export"; ui(); }, "Ctrl+E", () => face], ["cueOnly", () => cueDialog(), "", () => face && !lacking()], null, ["quit", () => { api("quit", {}).catch(() => {}); saved(""); document.body.replaceChildren(EL("p", {style: "padding:40px;font-size:18px"}, t("bye"))); window.close(); }]]],
     ["edit", [["undo", () => jump(hi - 1), "Ctrl+Z", () => hi > 0], ["redo", () => jump(hi + 1), "Ctrl+Y", () => hi < hist.length - 1], null, ["selectAll", () => select(face.trim.a, face.trim.b), "Ctrl+A", () => face], ["protectSel", protect, "P", () => sel], ["addMark", addMark, "M", () => face]]],
     ["display", [["wholeSide", () => setView(0, face.src.frames), "0", () => face], ["zoomSel", () => { const m = (sel.b - sel.a) * .1; setView(sel.a - m, sel.b + m); }, "S", () => sel], ["zoomIn", () => zoom(.5), "+", () => face], ["zoomOut", () => zoom(2), "−", () => face], null, ["language", () => setLang(lang === "fr" ? "en" : "fr")]]],
     ["help", [["keys", keysDialog, "F1"], ["about2", aboutDialog]]]];
@@ -1153,6 +1179,26 @@ function setupDrop() {
     await openFiles(paths);
   }));
 }
+// Right panel: as wide as wanted (mouse, touch, arrow keys; double click: usual width).
+function setupGrip() {
+  const g = $("grip"), p = $("panel"), usual = 306;
+  const most = () => Math.max(260, Math.min(900, innerWidth - $("tools").offsetWidth - 380));
+  let want = settings.panel || 0, raf = 0;
+  const show = () => { p.style.width = want ? clamp(want, 260, most()) + "px" : ""; g.setAttribute("aria-valuenow", String(p.offsetWidth)); cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { draw.size(); draw.all(); if (face) { draw.later(); draw.fetchOver(); } }); };
+  const set = (w, done) => { want = w && Math.round(clamp(w, 260, most())); show(); if (done) { settings.panel = want; api("settings", {panel: want}).catch(() => {}); } };
+  g.onpointerdown = e => {
+    if (e.button) return;
+    e.preventDefault(); g.focus({preventScroll: true}); g.setPointerCapture(e.pointerId); g.classList.add("on");
+    const x0 = e.clientX, w0 = p.offsetWidth;
+    let moved = false;
+    g.onpointermove = m => { if (moved || Math.abs(m.clientX - x0) > 2) { moved = true; set(w0 + x0 - m.clientX); } };
+    g.onpointerup = g.onpointercancel = () => { g.onpointermove = g.onpointerup = g.onpointercancel = null; g.classList.remove("on"); if (moved) set(want, true); };
+  };
+  g.ondblclick = () => set(0, true);
+  g.onkeydown = e => { const d = {ArrowLeft: 20, ArrowRight: -20}[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); set(p.offsetWidth + d, true); } else if (e.key === "Home") { e.preventDefault(); e.stopPropagation(); set(usual, true); } };
+  addEventListener("resize", show);
+  show();
+}
 async function boot() {
   setupMouse(); setupKeys(); setupDrop();
   await listen();   // first: nothing said by the program must be lost
@@ -1172,6 +1218,7 @@ async function boot() {
   $("jobStop").onclick = () => api("cancel", {}).catch(() => {});
   document.addEventListener("pointerdown", e => { if (!e.target.closest("#menus")) closeMenus(); });
   addEventListener("resize", () => { draw.size(); draw.all(); if (face) { draw.later(); draw.fetchOver(); } });
+  setupGrip();
   setLang(lang); draw.size(); draw.all();
   document.fonts.ready.then(() => draw.over());
   // Page loaded again: the program still has the project.

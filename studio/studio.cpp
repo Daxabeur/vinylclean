@@ -125,11 +125,13 @@ private:
 };
 
 static std::string readFile(const std::string& path) { std::ifstream f(vcd::u8(path), std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
-static bool writeFile(const std::string& path, const std::string& data) {
+static bool writeFile(const std::string& path, const std::string& data, bool mine = true) {
     const std::string tmp = path + ".tmp";
     { std::ofstream f(vcd::u8(tmp), std::ios::binary); f << data; if (!f.flush()) return false; }
-#ifndef _WIN32
-    ::chmod(tmp.c_str(), 0600);   // (the settings can hold a personal token)
+#ifdef _WIN32
+    (void)mine;
+#else
+    if (mine) ::chmod(tmp.c_str(), 0600);   // (the settings can hold a personal token)
 #endif
     std::error_code ec;
     std::filesystem::rename(vcd::u8(tmp), vcd::u8(path), ec);
@@ -529,6 +531,34 @@ int main(int argc, char** argv) {
             for (auto& f : a.files) fl.push(f.name);
             for (auto& x : a.warnings) w.push(x);
             return Reply::json(Json::object().set("cue", planCue(d, a, nullptr).substr(3)).set("folder", a.folder).set("files", fl).set("name", a.cueName).set("warnings", w).dump());
+        }
+        if (p == "/api/cue") {   // the .cue alone. look: only shows what it would be
+            auto s = cur();
+            std::vector<FaceRef> fs;
+            Json d = s->doc();
+            if (!s->faces(d, fs)) return Reply::error("missing");
+            if (fs.empty()) return Reply::error("no_face");
+            const bool own = j["originals"].b(true);
+            if (own && d["album"]["procAuto"].b(true)) d.at("album").set("processing", "");   // (not the work of this program)
+            const AlbumPlan a = own ? planOriginals(d, fs) : planAlbum(d, fs);
+            const std::string text = planCue(d, a, nullptr);
+            std::string dir = j["dir"].str();
+            if (dir.empty() && own) dir = vcd::fromPath(vcd::u8((*fs[0].doc)["src"]["path"].str()).parent_path());
+            if (dir.empty()) {
+                dir = d["out"]["dir"].str().empty() ? albums : d["out"]["dir"].str();
+                if (std::filesystem::is_directory(vcd::u8(dir + "/" + a.folder), ec)) dir += "/" + a.folder;
+            }
+            const auto to = vcd::u8(dir) / vcd::u8(a.cueName);
+            const bool there = std::filesystem::exists(to, ec);
+            if (j["look"].b()) {
+                Json w = Json::array();
+                for (auto& x : a.warnings) w.push(x);
+                return Reply::json(Json::object().set("cue", text.substr(3)).set("dir", dir).set("name", a.cueName).set("exists", there).set("warnings", w).dump());
+            }
+            if (there && !j["replace"].b()) return Reply::error("exists", 200);
+            std::filesystem::create_directories(vcd::u8(dir), ec);
+            if (!std::filesystem::is_directory(vcd::u8(dir), ec) || !writeFile(vcd::fromPath(to), text, false)) return Reply::error("cannot_write");
+            return Reply::json(Json::object().set("dir", dir).set("name", a.cueName).dump());
         }
         if (p == "/api/search") {
             const std::string ar = j["artist"].str(), al = j["title"].str();

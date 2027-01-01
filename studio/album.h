@@ -55,6 +55,8 @@ struct AlbumPlan {
 };
 struct GainPlan { double albumLufs = -120, albumPeak = 0, wanted = 0, gain = 0; bool limited = false; std::vector<std::vector<std::pair<double, double>>> tracks; std::vector<std::pair<double, double>> faces; };   // (LUFS, peak)
 AlbumPlan planAlbum(const Json& doc, const std::vector<FaceRef>& faces, const GainPlan* gains = nullptr);
+// The same for a .cue alone, over the recordings themselves: their own names, nothing cut at the start.
+AlbumPlan planOriginals(const Json& doc, const std::vector<FaceRef>& faces);
 std::string planCue(const Json& doc, const AlbumPlan& p, const GainPlan* gains);
 
 // Loudness of the album (cleaned sound, trimmed), of each side and of each track.

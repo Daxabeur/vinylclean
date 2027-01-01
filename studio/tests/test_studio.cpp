@@ -359,6 +359,15 @@ static void testPlan(Json d, Session& s) {
     std::string err;
     ExportResult r;
     check(p.cueName.size() <= 190 && exportAlbum(d, fr, gDir + "/long", "", 0, 0, {}, r, err), "Very long names are shortened and can be written");
+    // The .cue alone, over the recordings themselves: their names, times from their beginning.
+    Json e = d;
+    e.at("faces").at(size_t(0)).set("marks", J("[{\"t\":20000,\"title\":\"Un\"},{\"t\":132300,\"title\":\"Deux\"}]")).set("trim", J("{\"a\":20000,\"b\":220500,\"fi\":0,\"fo\":0}"));
+    s.setDoc(e); s.faces(e, fr);
+    const AlbumPlan po = planOriginals(e, fr), pe = planAlbum(e, fr);
+    const std::string own = vcd::fromPath(vcd::u8(e["faces"][size_t(0)]["src"]["path"].str()).filename());
+    check(po.files[0].name == own && po.files[0].tracks[0].at == 0 && po.files[0].tracks[1].at == 132300 && pe.files[0].tracks[1].at == 112300 && po.files[1].tracks[0].number == 3,
+          "The .cue alone: names of the recordings, times from their beginning");
+    s.setDoc(d);
     // 16 bits, fades only: nothing else moves.
     auto m = music(44100, 6, 33, 0.3f);
     for (auto& v : m) v = float(std::nearbyint(v * 32768) / 32768);
