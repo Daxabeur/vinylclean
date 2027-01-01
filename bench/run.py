@@ -26,6 +26,21 @@ def run_bin(a, x, fs, tmp, tag):
     return y
 
 
+def track(z, rng, n, fs):
+    """Stretches of groove (bench/train/groove.py), one after the other."""
+    from scipy.signal import resample_poly
+    k = sorted(a[1:] for a in z.files if a.startswith("g_"))
+    D, G, t, w = np.zeros((n, 2)), np.zeros((n, 2)), 0, fs // 50
+    while t < n:
+        q = k[rng.integers(len(k))]
+        d, g = (v if fs == 48000 else resample_poly(v, fs // 300, 160, axis=0) for v in (z["d" + q].astype(float), z["g" + q].astype(float)))
+        e = np.minimum(1, np.minimum(np.arange(len(g)), np.arange(len(g))[::-1]) / w)[:, None]
+        m = min(len(d), n - t)
+        D[t: t + m], G[t: t + m] = (d * (e >= 1))[:m], (g * e)[:m]
+        t += len(d)
+    return D, G
+
+
 def one(job):
     a, name, fs = job
     x, _ = sf.read(os.path.join(a.music, f"{name}_{fs}.wav"), always_2d=True)
@@ -40,6 +55,16 @@ def one(job):
         if "crackle" in a.only:
             d = (x + defects.make_crackle(lib, x, fs, seed_of(name, "crackle"))).astype(np.float32).astype(float)
             r["crackle"] = score.crackle(ref, d, run_bin(a, d, fs, tmp, "r"))
+        if a.groove:      # real groove: its defects where they really are, over its own noise
+            z = np.load(a.groove)
+            rng = np.random.default_rng(seed_of(name, "groove"))
+            D, G = track(z, rng, len(x), fs)
+            c = x + G
+            d = (c + D * 10 ** (a.groove_db / 20)).astype(np.float32).astype(float)
+            hit = np.flatnonzero(np.abs(D).max(1) > 1e-5)
+            ev = [(g[0], g[-1] - g[0] + 1, "groove") for g in np.split(hit, np.flatnonzero(np.diff(hit) > fs // 2000) + 1) if len(g)]
+            rc, y = score.Ref(c, fs), run_bin(a, d, fs, tmp, "g")
+            r["clicks"], r["crackle"] = score.clicks(rc, d, y, ev), score.crackle(rc, d, y)
         if "clean" in a.only:
             r["clean"] = score.clean(ref, run_bin(a, x, fs, tmp, "c"))
     return name, fs, r
@@ -83,6 +108,8 @@ def main():
     ap.add_argument("--json")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--only", nargs="+", default=["clicks", "crackle", "clean"])
+    ap.add_argument("--groove", help="defects of a real groove (bench/train/groove.py), in place of --only clicks crackle")
+    ap.add_argument("--groove-db", type=float, default=10)
     ap.add_argument("--brief", action="store_true")
     a = ap.parse_args()
     jobs = []
