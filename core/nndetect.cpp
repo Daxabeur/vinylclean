@@ -19,6 +19,33 @@ int half() {
 inline void axpy(float* __restrict y, const float* __restrict x, float w, int n) {
     for (int i = 0; i < n; ++i) y[i] += w * x[i];
 }
+// y[0..n) += Σ w[k] · x[k][0..n), 12 terms read together: far fewer trips to the memory.
+// Each y depends only on its own x, in a fixed order: the wider registers of recent
+// processors (AVX2, without fused multiply-add) give exactly the same numbers.
+#if defined(__GNUC__)
+#define VC_INLINE inline __attribute__((always_inline))
+#else
+#define VC_INLINE inline
+#endif
+VC_INLINE void twelve(float* __restrict y, const float* const* x, const float* w, int n) {
+    const float *a0 = x[0], *a1 = x[1], *a2 = x[2], *a3 = x[3], *a4 = x[4], *a5 = x[5];
+    const float *a6 = x[6], *a7 = x[7], *a8 = x[8], *a9 = x[9], *a10 = x[10], *a11 = x[11];
+    const float w0 = w[0], w1 = w[1], w2 = w[2], w3 = w[3], w4 = w[4], w5 = w[5];
+    const float w6 = w[6], w7 = w[7], w8 = w[8], w9 = w[9], w10 = w[10], w11 = w[11];
+    for (int t = 0; t < n; ++t)
+        y[t] += ((w0 * a0[t] + w1 * a1[t] + w2 * a2[t]) + (w3 * a3[t] + w4 * a4[t] + w5 * a5[t])) +
+                ((w6 * a6[t] + w7 * a7[t] + w8 * a8[t]) + (w9 * a9[t] + w10 * a10[t] + w11 * a11[t]));
+}
+void twelveAny(float* y, const float* const* x, const float* w, int n) { twelve(y, x, w, n); }
+using Twelve = void (*)(float*, const float* const*, const float*, int);
+#if defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
+__attribute__((target("avx2"))) void twelveAvx2(float* y, const float* const* x, const float* w, int n) { twelve(y, x, w, n); }
+Twelve best() { __builtin_cpu_init(); return __builtin_cpu_supports("avx2") ? twelveAvx2 : twelveAny; }
+#else
+Twelve best() { return twelveAny; }
+#endif
+const Twelve kTwelve = best();
+static_assert(C % 4 == 0, "the layers are computed 4 channels at a time");
 } // namespace
 
 int NnDetector::margin() { return half(); }
@@ -63,11 +90,10 @@ void NnDetector::run(const float* const* own, const float* const* other, int n, 
             for (int o = 0; o < C; ++o) {
                 float* __restrict y = &t_[size_t(o) * kStep];
                 std::fill_n(y, m, w[C * C * 3 + o]);
-                for (int i = 0; i < C; ++i) {
-                    const float* __restrict x = buf + size_t(i) * Wl;
-                    const float* c = &w[(o * C + i) * 3];
-                    const float c0 = c[0], c1 = c[1], c2 = c[2];
-                    for (int t = 0; t < m; ++t) y[t] += c0 * x[t] + c1 * x[t + d] + c2 * x[t + 2 * d];
+                for (int i = 0; i < C; i += 4) {
+                    const float* x[12];
+                    for (int k = 0; k < 12; ++k) x[k] = buf + size_t(i + k / 3) * Wl + (k % 3) * d;
+                    kTwelve(y, x, &w[(o * C + i) * 3], m);
                 }
             }
             for (int o = 0; o < C; ++o) {
