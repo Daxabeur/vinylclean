@@ -28,6 +28,42 @@ python3 bench/strict.py --bin build/vc-file --music /tmp/music --lib /tmp/clicks
 It checks that clean music goes through bit for bit, and that on damaged music nothing changes further than 0.25 ms
 from a defect that was added. The same two checks, on built-in instruments, are in `tests/test_strict.cpp`.
 
+## Advice of Studio (1.21.0)
+
+Is the strength advised by "Analyse my record" the right one? Simulated records, whose clean version is known:
+
+```bash
+python3 bench/advice/simulate.py --bin build/vc-file --music music.txt --lib clicks.npz --groove groove.npz --out runs
+# bench/advice/measure.cpp → libmeasure.so: the command is at its top
+python3 bench/advice/fit.py --runs runs --measure ./libmeasure.so --write studio/analyse_weights.h
+```
+
+Truth, for each record and strength: audible defects left, plus places damaged (an error that was not there, audible, 6 dB
+above what it was), per minute. Clear error: at least 6 more per minute than the best strength, and 10 % of the defects of the record. Each record is
+judged by models fitted without it (10 groups, made in 20 ways).
+
+| 192 records | clear errors | too many per minute |
+|---|---|---|
+| **advice** | **13 %** (11 to 15) | **28** |
+| always 1 / 2 / 3 | 59 / 44 / 23 % | 146 / 72 / 74 |
+| always 4 / 5 | 20 / 23 % | 91 / 115 |
+
+- High confidence (46 % of the records): 8 % of errors; the others: 18 %.
+- Risk for the music: said low, right 95 %; said high, right 88 %; in 37 % of the cases it is not known, and said so.
+- The method was chosen on the first 105 records. On the 81 others, never looked at before, fitted on the 105: 11 % of clear
+  errors (always 3: 26 %, always 4: 19 %). Six more records came after; the weights published are
+  fitted on the 192.
+- The errors are more often too gentle than too strong (three out of four).
+- Maximum protection was better than the five strengths on 1 record out of 33: it is advised only when music seems in danger even
+  at strength 1.
+- Many pieces come from the same games. With each game kept whole in one group: 14 % of clear errors, 34 too many per minute, 10 % with a high
+  confidence. The clicks of the simulated records were also among those used to train the detector; the music was not.
+- The 95 % interval of the repairs per minute held the truth 91 to 95 times out of 100 in a simulated draw of excerpts.
+- Limits: mostly music of free games, three to five excerpts of 6 s per record (the program uses 12 to 24), one masking model. The confidence also
+  depends on the agreement between the excerpts, which the bench does not measure.
+- Mono recordings (both channels the same): the measures that compare the channels are left out. On 28 of these records made mono, 5 clear
+  errors; the confidence is never said high.
+
 ## 1.18.0, sensitivity 3
 
 | | clicks removed | crackle | worse/min | false/min |

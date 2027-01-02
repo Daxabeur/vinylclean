@@ -612,6 +612,12 @@ s'ouvre en quelques secondes et demande environ 100 Mo de mémoire (le son déco
   protection. C'est le moteur de « Qualité maximale » (`core/longclean.h`) : même résultat, au bit près. Chaque réparation est un trait
   rouge : regarde-la, écoute-la, et annule-la si **c'était de la musique**. Les **zones protégées** ne sont changées par rien d'autre que le
   volume de l'export.
+- **Analyser mon disque** (depuis la 1.21) : quelle force choisir ? Le moteur temps réel écoute toute la musique, puis les cinq forces
+  sont essayées avec le vrai moteur sur 12 à 24 extraits de 6 s, tirés au hasard dans chaque genre de passage (début, milieu, fin ;
+  calme, fort, attaques). Tu vois les réparations par minute avec leur intervalle à 95 %, une estimation du risque pour la musique, une force
+  conseillée et sa confiance. **Je juge moi-même** : les extraits où les forces diffèrent le plus, en boucle, à l'aveugle si
+  tu veux ; tes votes choisissent la force. Le même fichier donne toujours le même conseil, et **rien ne change tant que tu n'as pas choisi**.
+  Le conseil se trompe parfois : voir les mesures.
 - **Avant / après / retiré** : lus ensemble, donc passer de l'un à l'autre est immédiat.
 - **Début et fin** : le sillon vide est repéré et laissé de côté, avec de petits fondus ; réglable à la souris.
 - **Réparer à la main** (jusqu'à 50 ms), **retoucher un bruit** dans le spectrogramme (temps × fréquences), **ronflement** 50 / 60 Hz et ses
@@ -635,7 +641,8 @@ ni parrainée ou approuvée par Discogs. « Discogs » est une marque de Zink Me
 Méthodes : interpolation par moindres carrés avec un modèle d'ordre 1000 estimé sans fenêtre pour les réparations à la main (un trou
 de 2 ms est reconstruit 10 à 18 dB plus près qu'avec l'estimation habituelle, sur deux morceaux d'essai) ; la même avec une contrainte de
 cohérence pour les crêtes saturées ; atténuation spectrale à court terme pour la retouche ; filtres coupe-bande et filtre 24 dB / octave pour le ronflement et le
-grondement ; programmation dynamique entre les blancs et les durées pour les pistes ; ITU-R BS.1770 pour le volume. Tests : `vinylclean-studio-tests`.
+grondement ; programmation dynamique entre les blancs et les durées pour les pistes ; ITU-R BS.1770 pour le volume. Conseil : échantillonnage stratifié, bootstrap par
+extraits et régression ridge. Tests : `vinylclean-studio-tests`, `node studio/tests/test_page.js`.
 
 ---
 
@@ -656,6 +663,20 @@ Sensibilité 3, 48 kHz, musiques de réglage :
 | *Jeu final, mesuré une seule fois :* clics enlevés | 44,2 % | 52,9 % | 61,5 % | 72,0 % |
 | *Jeu final :* craquement réduit de | 6,7 dB | 7,8 dB | 9,3 dB | 10,5 dB |
 | *Jeu final :* fausses détections, par minute | 47,3 | 15,6 | 9,0 | 8,4 |
+
+**Conseil de Studio** (« Analyser mon disque »), sur 192 disques simulés, chacun avec une musique différente, libre et jamais utilisée pour entraîner
+le détecteur, avec du vrai sillon et de vrais clics (eux ont servi à l'entraîner) ; chacun est jugé par un modèle réglé sans lui :
+
+| | Erreurs nettes | Défauts et dégâts en trop, par minute |
+|---|---|---|
+| **Force conseillée** | **13 %** | **28** |
+| Toujours la force 3 | 23 % | 74 |
+| Toujours la force 4 (la meilleure force fixe) | 20 % | 91 |
+
+Erreur nette : la force conseillée laisse au moins 6 défauts audibles ou dégâts de plus par minute que la meilleure force, et
+10 % des défauts du disque. Confiance forte : 8 % d'erreurs ; sinon 18 %. Un risque annoncé faible l'était 95 fois sur 100, un risque
+élevé 88 fois sur 100 ; entre les deux, le programme ne sait pas et dit d'écouter. Ce sont des simulations, mesurées avec un modèle simple de
+masquage : sur un vrai disque, ce sont tes oreilles qui jugent. Détails : `bench/README.md`.
 
 **Protection maximale** : sur 82 minutes de musique libre jamais utilisée pour régler, aucun échantillon de la musique
 propre n'est modifié (sensibilité 5), et rien ne change ailleurs que sur les défauts ajoutés. Le prix : ces défauts ne sont

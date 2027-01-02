@@ -5,7 +5,7 @@
 #   Windows:  same with -DCMAKE_TOOLCHAIN_FILE=desktop/packaging/mingw-w64.cmake (cross-compilation from Linux)
 #   See desktop/build.sh, which does everything (libFLAC included).
 cmake_minimum_required(VERSION 3.16)
-project(vinylclean_desktop VERSION 1.19.2 LANGUAGES C CXX)
+project(vinylclean_desktop VERSION 1.21.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -78,7 +78,7 @@ string(REGEX REPLACE "(..)" "0x\\1," PAGE_FONT "${PAGE_FONT}")
 configure_file(${STUDIO}/studio_page.h.in ${CMAKE_BINARY_DIR}/studio_page.h @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${STUDIO}/page/index.html ${STUDIO}/page/style.css ${STUDIO}/page/text.js ${STUDIO}/page/app.js)
 
-add_library(studiocore STATIC ${STUDIO}/audio.cpp ${STUDIO}/face.cpp ${STUDIO}/ops.cpp ${STUDIO}/album.cpp ${STUDIO}/session.cpp)
+add_library(studiocore STATIC ${STUDIO}/audio.cpp ${STUDIO}/face.cpp ${STUDIO}/ops.cpp ${STUDIO}/analyse.cpp ${STUDIO}/album.cpp ${STUDIO}/session.cpp)
 target_include_directories(studiocore PUBLIC ${STUDIO} ${CMAKE_CURRENT_SOURCE_DIR} ${ROOT}/tools ${FLAC_ROOT}/include)
 target_compile_options(studiocore PRIVATE ${DSP_FLAGS})
 target_compile_definitions(studiocore PUBLIC FLAC__NO_DLL)

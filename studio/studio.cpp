@@ -1,6 +1,7 @@
 // VinylClean Studio — restoration and preparation of vinyl recordings on a computer
 // (not real time). Program: local server + page in a window. Original work.
 #include "album.h"
+#include "analyse.h"
 #include "face.h"
 #include "net.h"
 #include "ops.h"
@@ -165,6 +166,43 @@ static std::string processingText(int strength, int protect) {
     return "VinylClean Studio " VC_VERSION " (declick strength " + std::to_string(strength) + ", " + n[protect] + " protection)";
 }
 
+// Excerpts of the last analysis, cleaned at the five strengths, to listen to them.
+class Excerpts {
+public:
+    struct One { AnalysedFace f; Excerpt e; };
+    void clear() { std::lock_guard<std::mutex> lk(m_); all_.clear(); }
+    void add(const std::string& id, const AnalysedFace& f, const Excerpt& e) {
+        std::lock_guard<std::mutex> lk(m_);
+        if (all_.size() > 200) all_.clear();
+        all_[key(id + "/" + f.face->src->hash, e.a, e.b)] = std::make_shared<const One>(One{f, e});
+    }
+    std::shared_ptr<const One> get(const std::string& id, int64_t a, int64_t b) const { std::lock_guard<std::mutex> lk(m_); const auto i = all_.find(key(id, a, b)); return i == all_.end() ? nullptr : i->second; }
+private:
+    static std::string key(const std::string& id, int64_t a, int64_t b) { return id + "/" + std::to_string(a) + "/" + std::to_string(b); }
+    mutable std::mutex m_;
+    std::map<std::string, std::shared_ptr<const One>> all_;
+};
+
+static Json toJson(const Analysis& r, const std::vector<std::string>& ids, double took) {
+    const auto five = [](const std::array<Range, 5>& v) { Json a = Json::array(); for (auto& x : v) a.push(Json::array().push(x.v).push(x.lo).push(x.hi)); return a; };
+    Json ex = Json::array(), sides = Json::array(), judge = Json::array();
+    for (auto& e : r.ex) {
+        Json at = Json::array();
+        for (auto& x : e.at) at.push(Json::array().push(x.clicks + x.crackles).push(x.added));
+        ex.push(Json::object().set("face", ids[size_t(e.face)]).set("a", e.a).set("b", e.b).set("third", e.third).set("kind", e.kind).set("w", e.weight).set("at", at));
+    }
+    for (size_t i = 0; i < ids.size(); ++i) sides.push(Json::object().set("id", ids[i]).set("sec", r.faces[i].sec).set("clicks", r.faces[i].clicks));
+    for (auto& x : toJudge(r.ex, 10, 3, 21)) judge.push(Json::object().set("i", x.first).set("random", x.second));
+    const Advice& a = r.advice;
+    Json risk = Json::array();
+    for (int x : a.risk) risk.push(x);
+    Json cost = Json::array();
+    for (double x : a.cost) cost.push(x);
+    return Json::object().set("v", 1).set("sides", sides).set("strength", a.strength).set("protect", a.protect).set("confidence", a.confidence).set("risk", risk).set("cost", cost).set("stable", a.stable)
+        .set("clicks", five(a.clicks)).set("crackles", five(a.crackles)).set("changed", five(a.changed)).set("harm", five(a.harm))
+        .set("heard", r.heard).set("damage", r.clicksPerMin).set("groove", r.grooveClicks).set("grooveSec", r.grooveSec).set("ex", ex).set("judge", judge).set("stop", r.stop).set("took", took);
+}
+
 int main(int argc, char** argv) {
     int port = 8130;
     bool noWindow = false, browserOnly = false;
@@ -270,7 +308,8 @@ int main(int argc, char** argv) {
     std::string key;
     { std::random_device rd; static const char* hx = "0123456789abcdef"; for (int i = 0; i < 32; ++i) key += hx[rd() & 15]; }
     Background back(srv);
-    Jobs jobs(srv);   // after it: stopped first
+    Excerpts excerpts;
+    Jobs jobs(srv);   // after them: stopped first
     std::mutex netM;
     Clock::time_point lastMb = Clock::now() - std::chrono::seconds(5);
 
@@ -348,6 +387,22 @@ int main(int argc, char** argv) {
             char b[80];
             for (size_t i = 0; i < l->reps.size(); ++i) { std::snprintf(b, sizeof b, "%s%lld,%d,%d,%.1f", i ? "," : "", (long long)l->reps[i].start, l->reps[i].len, l->reps[i].chans, double(l->reps[i].db)); s += b; }
             return Reply::json(s + "]");
+        }
+        if (p == "/api/excerpt" && !post) {   // v: 0 original, 1 to 5 cleaned at this strength
+            const auto now = cur()->face(q.param("face"));
+            const auto x = now ? excerpts.get(q.param("face") + "/" + now->src->hash, int64_t(q.num("a")), int64_t(q.num("b"))) : nullptr;
+            if (!x) return Reply::error("no_excerpt", 200);
+            const int v = int(std::clamp(q.num("v"), 0.0, 5.0));
+            const size_t C = size_t(x->f.face->src->ch);
+            const std::pair<int64_t, int64_t> all(0, x->f.face->src->frames);
+            std::string out(size_t(x->e.b - x->e.a) * C * 4, '\0');
+            float* o = reinterpret_cast<float*>(&out[0]);
+            x->f.face->patched(*x->f.st, x->e.a, x->e.b - x->e.a, o, &all);
+            if (v) for (auto& r : x->e.cleaned[size_t(v - 1)]->reps) for (int64_t i = 0; i < r.len; ++i) {
+                const int64_t t = r.start + i - x->e.a;
+                if (t >= 0 && t < x->e.b - x->e.a) std::memcpy(o + size_t(t) * C, &x->e.cleaned[size_t(v - 1)]->data[r.at + size_t(i) * C], C * 4);
+            }
+            return Reply::bytes(std::move(out));
         }
         if (p == "/api/cover" && !post) { Reply r; r.type = "image/jpeg"; r.body = cur()->cover(int64_t(q.num("r"))); if (r.body.empty()) r.status = 404; return r; }
 
@@ -463,6 +518,7 @@ int main(int argc, char** argv) {
             saveNow(false);
             back.forget();
             std::lock_guard<std::mutex> lk(sm);
+            excerpts.clear();
             session = std::make_shared<Session>(cacheRoot); projectPath.clear(); seq = 0; dirtyAt = 0;
             return Reply::json(Json::object().set("session", ++sessionNo).set("page", ++pageNo).dump());
         }
@@ -487,7 +543,7 @@ int main(int argc, char** argv) {
         }
         if (p == "/api/open") {   // a project
             const std::string path = j["path"].str();
-            return jobReply(jobs.start("open", ctx, [=, &sm, &docM, &saveNow, &session, &sessionNo, &pageNo, &projectPath, &seq, &back, &dirtyAt](const Progress& pr, std::string& err) {
+            return jobReply(jobs.start("open", ctx, [=, &sm, &docM, &saveNow, &session, &sessionNo, &pageNo, &projectPath, &seq, &back, &dirtyAt, &excerpts](const Progress& pr, std::string& err) {
                 auto s = std::make_shared<Session>(cacheRoot);
                 std::vector<std::pair<std::string, std::string>> miss;
                 if (!s->load(path, pr, miss, err)) return Json();
@@ -497,6 +553,7 @@ int main(int argc, char** argv) {
                     saveNow(false);
                     back.forget();
                     std::lock_guard<std::mutex> lk(sm);
+                    excerpts.clear();
                     session = s; projectPath = path; seq = 0; dirtyAt = 0; no = ++sessionNo; pg = ++pageNo;
                 }
                 const Json d = s->doc();
@@ -662,6 +719,28 @@ int main(int argc, char** argv) {
             }));
         }
 
+        // ---- Which strength? (nothing is changed) ----
+        if (p == "/api/analyse") {
+            auto s = cur();
+            std::vector<AnalysedFace> f;
+            std::vector<std::string> ids;
+            for (size_t i = 0; i < j["faces"].size(); ++i) {
+                const std::string id = j["faces"][i].str();
+                const auto x = s->face(id);
+                if (!x) return Reply::error("no_face", 404);
+                f.push_back({x, x->state()}); ids.push_back(id);
+            }
+            if (f.empty()) return Reply::error("no_face", 404);
+            return jobReply(jobs.start("analyse", ctx, [f, ids, &excerpts](const Progress& pr, std::string& err) {
+                const auto t0 = Clock::now();
+                Analysis r;
+                if (!analyse(f, CleanOptions(), r, pr, err)) return Json();
+                excerpts.clear();
+                for (auto& e : r.ex) excerpts.add(ids[size_t(e.face)], f[size_t(e.face)], e);
+                return toJson(r, ids, std::chrono::duration<double>(Clock::now() - t0).count());
+            }));
+        }
+
         // ---- Operations on a side ----
         const std::string id = j["face"].str();
         auto s = cur();
@@ -669,6 +748,19 @@ int main(int argc, char** argv) {
         if (!f) return Reply::error("no_face", 404);
         const auto st = f->state();
         const auto addLayer = [s](std::shared_ptr<Layer> l) { const int n = int(l->reps.size()); return Json::object().set("layer", s->addLayer(l)).set("kind", l->kind).set("count", n); };
+        if (p == "/api/excerpt") {   // cleaned again (project opened since the analysis)
+            Excerpt e;
+            e.a = std::clamp<int64_t>(j["a"].i64(), 0, f->src->frames); e.b = std::clamp<int64_t>(j["b"].i64(), e.a, std::min(f->src->frames, e.a + 30 * int64_t(f->src->rate)));
+            if (e.b <= e.a) return Reply::error("range");
+            e.sec = double(e.b - e.a) / f->src->rate;
+            return jobReply(jobs.start("excerpt", ctx, [=, &excerpts](const Progress& pr, std::string& err) {
+                Excerpt x = e;
+                const AnalysedFace a{f, st};
+                if (!cleanExcerpt(a, CleanOptions(), x, pr)) { err = "cancelled"; return Json(); }
+                excerpts.add(id, a, x);
+                return Json::object();
+            }));
+        }
         if (p == "/api/clean") {
             CleanOptions o;
             o.strength = int(std::clamp(j["strength"].num(3), 1.0, 5.0)); o.protect = int(std::clamp(j["protect"].num(1), 0.0, 2.0));

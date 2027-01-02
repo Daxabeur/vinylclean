@@ -1,6 +1,7 @@
 // VinylClean Studio — tests: every operation on sounds whose right answer is known.
-//   vinylclean-studio-tests [folder for the temporary files]
+//   vinylclean-studio-tests [folder for the temporary files [anything: only the analysis]]
 #include "album.h"
+#include "analyse.h"
 #include "fft.h"
 #include "longclean.h"
 #include "platform.h"
@@ -54,6 +55,19 @@ static void addClicks(std::vector<float>& x, double fs, int n, unsigned seed) {
         const double a = 0.15 + 0.3 * u(g), f = 2000 + 4000 * u(g);
         for (size_t k = 0; k < L && s + k < N; ++k) { const float c = float(a * std::exp(-4.0 * double(k) / double(L)) * std::cos(2 * kPi * f * double(k) / fs)); x[2 * (s + k)] += c; x[2 * (s + k) + 1] += 0.6f * c; }
     }
+}
+
+// As on a record: the two walls of the groove are not hit the same way.
+static void addRealClicks(std::vector<float>& x, double fs, int n, unsigned seed) {
+    std::vector<float> a(x.size(), 0.f), b = a;
+    addClicks(a, fs, n, seed); addClicks(b, fs, n, seed);
+    std::mt19937 g(seed + 1);
+    std::uniform_real_distribution<float> u(-1.f, 1.f);
+    const size_t each = x.size() / size_t(n);
+    std::vector<float> l(size_t(n) + 1), r(size_t(n) + 1);
+    for (auto& v : l) v = u(g);
+    for (auto& v : r) v = u(g);
+    for (size_t i = 0; i + 9 < x.size(); i += 2) { x[i] += l[i / each] * a[i]; x[i + 1] += r[i / each] * b[i + 8]; }
 }
 
 static void testFiles() {
@@ -517,12 +531,127 @@ static void testDrawing() {
     check(m == 0, "\"Removed\" is empty when nothing is repaired");
 }
 
+static void testAnalysis() {
+    std::printf("10. Which strength: excerpts, statistics, advice\n");
+    // 400 passages: a third of attacks, two sides.
+    std::vector<Window> w;
+    std::mt19937 g(4);
+    for (int i = 0; i < 400; ++i) { Window q; q.face = i / 200; q.a = i * 100; q.b = q.a + 100; q.third = (i % 200) * 3 / 200; q.kind = int(g() % 3); w.push_back(q); }
+    const auto o = drawOrder(w, 5, 36);
+    std::set<size_t> once(o.begin(), o.end());
+    std::array<int, 9> n{}, N{}, first{};
+    std::array<int, 2> side{};
+    for (auto& q : w) ++N[size_t(q.third * 3 + q.kind)];
+    for (size_t i = 0; i < o.size(); ++i) { const auto& q = w[o[i]]; ++n[size_t(q.third * 3 + q.kind)]; if (i < 12) ++first[size_t(q.third * 3 + q.kind)]; ++side[size_t(q.face)]; }
+    bool ok = o.size() == 36 && once.size() == 36, every = true;
+    for (size_t s = 0; s < 9; ++s) { ok = ok && std::fabs(n[s] - 36.0 * N[s] / 400) < 1.6; every = every && first[s] > 0; }
+    check(ok && std::abs(side[0] - side[1]) < 14, "Excerpts: never twice, in the proportions of the music, both sides");
+    check(every, "Every kind of passage is among the first twelve");
+    check(o == drawOrder(w, 5, 36) && o != drawOrder(w, 6, 36) && drawOrder(w, 5, 5000).size() == 400, "Same seed, same excerpts; another seed, others");
+    // A whole record whose truth is known: how often does the 95 % interval hold it?
+    std::vector<Excerpt> all(400);
+    std::gamma_distribution<double> gd(1.5, 6);
+    double truth = 0;
+    for (size_t i = 0; i < 400; ++i) {
+        Excerpt& e = all[i];
+        e.face = w[i].face; e.third = w[i].third; e.kind = w[i].kind; e.a = w[i].a; e.b = w[i].b; e.sec = 6;
+        const double d = gd(g) * (e.kind == 0 ? 1.5 : 1);
+        for (size_t s = 0; s < 5; ++s) { e.at[s].clicks = int(d * double(s + 1)); e.at[s].added = int(d); }
+        truth += e.at[2].clicks * 10.0 / 400;
+    }
+    int in = 0;
+    for (int k = 0; k < 200; ++k) {
+        std::vector<Excerpt> ex;
+        for (size_t i : drawOrder(w, 100 + uint64_t(k), 24)) ex.push_back(all[i]);
+        const Advice a = advise(ex, w, uint64_t(k));
+        in += a.clicks[2].lo <= truth && truth <= a.clicks[2].hi;
+    }
+    std::printf("      interval right %d times out of 200\n", in);
+    check(in >= 176, "The 95 % interval holds the truth about as often as it says");
+    // A long quiet side and a short one full of clicks: each counts for its length.
+    std::vector<Window> w2;
+    for (int i = 0; i < 250; ++i) { Window q; q.face = i >= 200; const int k = q.face ? i - 200 : i; q.a = i * 100; q.b = q.a + 100; q.third = k * 3 / (q.face ? 50 : 200); q.kind = k % 3; w2.push_back(q); }
+    double mean = 0;
+    for (int k = 0; k < 300; ++k) {
+        std::vector<Excerpt> e2;
+        for (size_t i : drawOrder(w2, 500 + uint64_t(k), 24)) { Excerpt e; e.third = w2[i].third; e.kind = w2[i].kind; e.sec = 6; for (auto& t : e.at) t.clicks = w2[i].face ? 20 : 2; e2.push_back(e); }
+        mean += advise(e2, w2, 1).clicks[2].v / 300;
+    }
+    std::printf("      %.1f per minute for 56\n", mean);
+    check(std::fabs(mean - 56) < 4, "Sides of different lengths: no bias");
+    std::vector<Excerpt> none(8);
+    for (auto& e : none) { e.sec = 6; e.mono = true; }
+    const Advice z = advise(none, {8, Window()}, 1);
+    check(z.strength == 1 && z.cost[4] == 0 && z.risk[4] == 0, "Nothing to repair: the gentlest strength, no risk, in mono too");
+    std::vector<Excerpt> ex;
+    for (size_t i : drawOrder(w, 1, 30)) ex.push_back(all[i]);
+    const auto j = toJudge(ex, 10, 3, 1);
+    std::set<int> r; int random = 0;
+    for (auto& x : j) { r.insert(x.first); random += x.second; }
+    check(j.size() == 10 && r.size() == 10 && random == 3 && toJudge({ex.begin(), ex.begin() + 4}, 10, 3, 1).size() == 4, "Ten excerpts to judge, three of them at random");
+
+    // Two simulated records of the bench: clicks, crackles, repairs added and sums of their
+    // measures at the five strengths. The model of bench/advice/fit.py gives these costs.
+    const auto record = [](const double (&v)[5][23], double sec) {
+        Excerpt e;
+        e.sec = sec;
+        for (size_t s = 0; s < 5; ++s) { e.at[s].clicks = int(v[s][0]); e.at[s].crackles = int(v[s][1]); e.at[s].added = int(v[s][2]); for (size_t m = 0; m < 20; ++m) e.at[s].signs[m] = v[s][m + 3]; }
+        std::vector<Excerpt> one{e};
+        return advise(one, {Window()}, 1);
+    };
+    const double worn[5][23] = {{279, 1124, 1403, -2259, -1216, 972.1, 560.4, 0, -3.131, 5416, 1872, -139.6, -850.6, 251.1, 255.6, 3197, 28.54, 1230, 2706, 251, 518, 751, 74},
+ {283, 1368, 246, -374.6, -543.4, -179, -86.51, 0, 21.95, 980.9, 251.7, -30.31, -466.6, 64.02, 43.21, 275, 4.929, 204.9, 560.6, 23, 2, 89, 7},
+ {283, 1514, 149, -205.7, -394.4, -170.6, -87.79, 0, 13.56, 605.2, 142.6, -8.165, -317.8, 43.7, 31.77, 130.2, 3.741, 121.2, 338.1, 5, 0, 44, 1},
+ {285, 1602, 91, -120.1, -249.9, -116.5, -75.79, 0, 14.38, 377.7, 85.26, -2.849, -203, 25.53, 19.89, 76.5, 2.923, 71.53, 213.1, 0, 0, 17, 0},
+ {284, 1702, 100, -127.4, -295.9, -145.7, -89.63, 0, 13.64, 420.7, 87.58, 1.551, -245.5, 28.85, 23.47, 60.53, 3.573, 75.62, 226.1, 0, 0, 19, 0}};
+    const double synth[5][23] = {{16, 174, 190, -326.8, -97.14, 79.96, -17.5, 0, -6.799, 489.6, 357.4, -30.61, -261.6, 21.06, 82.79, 212.4, 2.526, 146.7, 401.4, 20, 5, 53, 5},
+ {22, 465, 298, -518.5, -278.3, -28.18, -83.83, 0, 2.467, 991.2, 541.2, -33.53, -506, 27.87, 154.7, 238.6, 5.198, 239.1, 655.7, 29, 1, 83, 11},
+ {21, 802, 343, -598.5, -448.8, -180, -135, 0, -6.021, 1320, 594.9, -1.628, -694.2, 36.5, 209.1, 158.2, 8.045, 275.6, 745.1, 33, 0, 97, 13},
+ {22, 1122, 329, -627.6, -536.7, -240.9, -164.2, 0, -8.038, 1376, 546.6, 35.63, -758.2, 68.13, 203, 58.51, 10.08, 268.5, 673.1, 43, 0, 95, 27},
+ {28, 1590, 489, -961.7, -945.8, -502.9, -273.1, 0, -8.442, 2207, 778.9, 66.29, -1258, 114.5, 313.8, -34.49, 19.88, 408, 1004, 56, 0, 172, 39}};
+    const Advice p = record(worn, 30), q = record(synth, 18);
+    check(p.strength == 3 && std::fabs(p.cost[2] + 1.424) < 0.01 && std::fabs(p.cost[4] + 0.833) < 0.01 && p.risk[0] == 0 && std::fabs(p.harm[2].v - 5.25) < 0.05, "A worn record: strength 3, as the model says");
+    check(q.strength == 1 && std::fabs(q.cost[4] - 6.202) < 0.02 && q.risk[4] == 2, "Music made of pulses: strength 1, high risk above");
+
+    // The real thing, on a short recording.
+    const double fs = 44100;
+    auto x = music(fs, 24, 12);
+    addRealClicks(x, fs, 96, 6);
+    for (size_t i = 0; i < size_t(2 * 3 * fs); ++i) x[i] *= 0.0005f;   // 3 s of groove alone
+    const auto f = open(wav("an.wav", x, 44100, 24));
+    const std::vector<AnalysedFace> in1{{f, f->state()}};
+    Analysis a, b;
+    std::string err;
+    double last = 0;
+    bool up = true;
+    ok = analyse(in1, CleanOptions(), a, [&](double v) { up = up && v >= last && v <= 1; last = v; return true; }, err, 1);
+    check(ok && up && a.heard > 12 && a.heard <= 24 && a.ex.size() >= 2, "A whole analysis, progress never goes back");
+    ok = analyse(in1, CleanOptions(), b, {}, err, 3) && a.ex.size() == b.ex.size() && a.advice.strength == b.advice.strength && a.advice.stable == b.advice.stable && a.clicksPerMin == b.clicksPerMin;
+    for (size_t i = 0; ok && i < a.ex.size(); ++i) for (size_t s = 0; s < 5; ++s) ok = ok && a.ex[i].a == b.ex[i].a && a.ex[i].at[s].clicks == b.ex[i].at[s].clicks && a.ex[i].at[s].signs == b.ex[i].at[s].signs && a.ex[i].cleaned[s]->data == b.ex[i].cleaned[s]->data;
+    check(ok, "Same file, same result, whatever the number of threads");
+    for (size_t s = 1, k = 2; s < 5; ++s) ok = ok && a.advice.clicks[s].lo <= a.advice.clicks[s].v && a.advice.clicks[s].v <= a.advice.clicks[s].hi && k;
+    check(ok && a.advice.clicks[2].v + a.advice.crackles[2].v > 100, "The 240 clicks per minute are seen");
+    check(a.advice.cost[0] == 0 && a.advice.harm[4].v >= a.advice.harm[0].v && a.advice.stable > 0, "… and an advice comes out");
+    // What is listened to is what the cleaning gives.
+    auto l = cleanFace(*f, *f->state(), 0, f->src->frames, CleanOptions(), {}, err);
+    size_t same = 0, of = 0;
+    for (auto& e : a.ex) for (auto& q : e.cleaned[2]->reps) { ++of; for (auto& z : l->reps) same += z.start < q.start + q.len && q.start < z.start + z.len; }
+    std::printf("      %d of %d\n", int(same), int(of));
+    check(of > 30 && double(same) >= 0.97 * double(of), "The excerpts are repaired as the whole side is");
+    const auto clean = open(wav("an2.wav", music(fs, 14, 12), 44100, 24));
+    check(analyse({{clean, clean->state()}}, CleanOptions(), b, {}, err) && b.advice.strength <= 2, "No click: a gentle strength");
+    int calls = 0;
+    check(!analyse(in1, CleanOptions(), b, [&](double) { return ++calls < 3; }, err, 1) && err == "cancelled", "Cancelled when asked");
+    check(!analyse({{open(wav("short.wav", music(fs, 1, 3), 44100, 24)), std::make_shared<FaceState>()}}, CleanOptions(), b, {}, err, 1) && err == "short", "Too short: said");
+}
+
 int main(int argc, char** argv) {
     std::error_code ec;
     gDir = argc > 1 ? argv[1] : vcd::fromPath(std::filesystem::temp_directory_path(ec) / "vinylclean-studio-tests");
     std::filesystem::remove_all(vcd::u8(gDir), ec);
     std::filesystem::create_directories(vcd::u8(gDir), ec);
-    testFiles(); testClean(); testRepairs(); testFilters(); testTracks(); testLoudness(); testAlbum(); testDatabases(); testDrawing();
+    if (argc < 3) { testFiles(); testClean(); testRepairs(); testFilters(); testTracks(); testLoudness(); testAlbum(); testDatabases(); testDrawing(); }
+    testAnalysis();
     std::filesystem::remove_all(vcd::u8(gDir), ec);
     std::printf("%d passed, %d failed\n", gPass, gFail);
     return gFail ? 1 : 0;

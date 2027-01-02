@@ -589,6 +589,11 @@ seconds and needs about 100 MB of memory (the decoded sound is kept on the disk 
 - **Clean**: clicks and crackle on the side, on all sides or on a selection, with its own strength and protection. It is the
   engine of "Maximum quality" (`core/longclean.h`): same result, bit for bit. Each repair is a red line: look at it, listen
   to it, and undo it if **it was music**. **Protected zones** are never changed by anything but the volume of the export.
+- **Analyse my record** (since 1.21): which strength? The real-time engine listens to all the music, then the five strengths are
+  tried with the real engine on 12 to 24 excerpts of 6 s, drawn at random in every kind of passage (start, middle, end; quiet, loud, attacks).
+  You see the repairs per minute with their 95 % interval, an estimate of the risk for the music, an advised strength and how far to trust it.
+  **Let me judge**: the excerpts where the strengths differ the most, in a loop, blind if you like; your votes choose the strength.
+  The same file always gives the same advice, and **nothing changes until you choose**. The advice is sometimes wrong: see the measurements.
 - **Before / after / removed**: heard together, so changing from one to the other is immediate.
 - **Start and end**: the empty groove is found and left out, with short fades; adjustable with the mouse.
 - **Repair by hand** (up to 50 ms), **retouch a noise** in the spectrogram (time × frequencies), **hum** at 50 / 60 Hz and its
@@ -612,7 +617,8 @@ endorsed by Discogs. "Discogs" is a trademark of Zink Media, LLC.*
 Methods: least-squares interpolation with an order-1000 model estimated without a window, for the repairs by hand (a gap of
 2 ms is rebuilt 10 to 18 dB closer than with the usual estimate, on two test pieces); the same with a consistency constraint
 for the clipped peaks; short-time spectral attenuation for the retouching; notches and a 24 dB / octave filter for the hum and the rumble; dynamic
-programming between silences and durations for the tracks; ITU-R BS.1770 for the volume. Tests: `vinylclean-studio-tests`.
+programming between silences and durations for the tracks; ITU-R BS.1770 for the volume. Advice: stratified sampling, bootstrap by excerpt and
+ridge regression. Tests: `vinylclean-studio-tests`, `node studio/tests/test_page.js`.
 
 ---
 
@@ -633,6 +639,20 @@ Sensitivity 3, 48 kHz, tuning music:
 | *Final set, measured only once:* clicks removed | 44.2 % | 52.9 % | 61.5 % | 72.0 % |
 | *Final set:* crackle reduced by | 6.7 dB | 7.8 dB | 9.3 dB | 10.5 dB |
 | *Final set:* false detections, per minute | 47.3 | 15.6 | 9.0 | 8.4 |
+
+**Advice of Studio** ("Analyse my record"), on 192 simulated records, each with another piece of free music never used to train the
+detector, with real groove and real clicks (these were used for its training); each one is judged by a model fitted without it:
+
+| | Clear errors | Defects and damages too many, per minute |
+|---|---|---|
+| **Advised strength** | **13 %** | **28** |
+| Always strength 3 | 23 % | 74 |
+| Always strength 4 (the best fixed one) | 20 % | 91 |
+
+Clear error: the advised strength leaves at least 6 audible defects or damages per minute more than the best one, and 10 % of the
+defects of the record. High confidence: 8 % of errors; otherwise 18 %. A risk said low was low 95 times out of 100, a risk said high was high 88
+times out of 100; in between, the program does not know and says to listen. These are simulations, measured with a simple masking model: on a real
+record, your ears decide. Details: `bench/README.md`.
 
 **Maximum protection**: on 82 minutes of freely licensed music never used for tuning, not one sample of the clean music
 is changed (sensitivity 5), and nothing changes outside the added defects. The price: those defects are reduced by 1.3 dB

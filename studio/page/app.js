@@ -82,11 +82,13 @@ function sync() {
     do { again = false; await api("doc", {seq: ++seq, session, page, doc}); } while (again);
   })().catch(e => { if (e.message === "stale") dialog(t("stale"), EL("p", {}, t("staleNote")), [[t("reload"), () => location.reload(), true]]); else toast(errText(e.message), true); }).finally(() => { sending = null; });
 }
+const snap = () => JSON.stringify({...doc, analysis: undefined});   // (the analysis of the record is not a step)
+const fromHist = () => { const a = doc.analysis; doc = JSON.parse(hist[hi].doc); if (a) doc.analysis = a; };
 function commit(label, change, o = {}) {
   if (locked) return Promise.resolve();
   change();
   autoText();
-  const s = JSON.stringify(doc), now = Date.now(), top = hist[hi];
+  const s = snap(), now = Date.now(), top = hist[hi];
   if (top && s === top.doc) return Promise.resolve();
   if (o.key && top && top.key === o.key && (o.merge || now - top.at < 4000) && hi === hist.length - 1) { top.doc = s; top.at = now; }   // same field being typed
   else { hist.length = hi + 1; hist.push({label, doc: s, key: o.key, at: now}); if (hist.length > 300) hist.shift(); hi = hist.length - 1; }
@@ -108,7 +110,7 @@ function changed(o = {}) {
 function jump(i) {
   if (locked || i < 0 || i >= hist.length || i === hi) return;
   hi = i;
-  doc = JSON.parse(hist[hi].doc);
+  fromHist();
   const was = face && face.id;
   face = doc.faces.find(f => f.id === was) || doc.faces[0] || null;
   saved(t("unsaved"));
@@ -584,20 +586,20 @@ const openProject = attempt(async path => {
 // What was just typed is sent before leaving a project.
 async function flush() { clearTimeout(syncTimer); if (hist.length) await sync(); for (const f of synced.splice(0)) f(); }
 async function opened(r) {
-  layerData.clear(); tops.clear(); measured.clear();
+  layerData.clear(); tops.clear(); measured.clear(); A.reset(); A.scope = "all";
   doc = r.doc; project = r.project; session = r.session; page = r.page;
   const base = newDoc();
   doc.out = {...base.out, ...doc.out}; doc.album = {...base.album, ...doc.album};
   // Sides whose file is not found: kept, waiting for their file.
   missing = new Map(r.missing.map(m => [m.face, m.why]));
-  hist = [{label: t("h.project"), doc: JSON.stringify(doc), at: 0}]; hi = 0;
+  hist = [{label: t("h.project"), doc: snap(), at: 0}]; hi = 0;
   await showFace(doc.faces[0] && doc.faces[0].id);
   saved(t("saved")); plan();
 }
 let missing = new Map();   // sides whose file is not there: id → reason
 const lacking = () => doc.faces.some(f => missing.has(f.id));
 const tops = new Map();     // highest peak of each side (scale of the drawing)
-const newProject = attempt(async () => { if (player.on) player.stop(); await flush(); ({session, page} = await api("new", {})); layerData.clear(); tops.clear(); measured.clear(); missing.clear(); doc = newDoc(); face = null; hist = []; hi = -1; project = ""; saved(""); ui(); draw.all(); });
+const newProject = attempt(async () => { if (player.on) player.stop(); await flush(); ({session, page} = await api("new", {})); layerData.clear(); tops.clear(); measured.clear(); missing.clear(); A.reset(); A.scope = "all"; doc = newDoc(); face = null; hist = []; hi = -1; project = ""; saved(""); ui(); draw.all(); });
 
 const P = {scope: "face", strength: 3, protect: 1, short: false, chans: 3, retouch: 100, ratio: 99.5, humWidth: 1};   // settings of the tools
 const clean = attempt(async () => {   // with the settings of this moment, whatever is touched meanwhile
@@ -665,7 +667,7 @@ const RESUME = {
   import: async (r, c) => { if (c.relocate) return relocated(c.relocate, c.path); await imported(r); await openFiles(c.paths.slice(1)); },
   open: r => r.session === session ? 0 : opened(r), export: r => exported(r), batch: r => toast(t("batchDone", r.filter(x => !x.error).length, r.length)),
   clean: async (r, c) => { await cleaned(r, c.ids[0], c.o); await cleanSides(c.ids.slice(1), c.o); },
-  declip: (r, c) => declipped(r, c.face), hum: (r, c) => humFound(r, c.face), clip_info: noted, levels: noted, measure: noted
+  analyse: (r, c) => analysed(r, c.scope), excerpt: () => 0, declip: (r, c) => declipped(r, c.face), hum: (r, c) => humFound(r, c.face), clip_info: noted, levels: noted, measure: noted
 };
 const resume = attempt(async j => {
   if (j.done) early.set(j.id, j);
@@ -849,7 +851,7 @@ const relocate = attempt(async f => {
 async function relocated(id, path) {   // not a step to undo: the new place is written in all of them
   missing.delete(id);
   for (const h of hist) { const d = JSON.parse(h.doc), f = d.faces.find(x => x.id === id); if (f) { f.src.path = path; h.doc = JSON.stringify(d); } }
-  doc = JSON.parse(hist[hi].doc);
+  fromHist();
   await sync(); plan();
   if (sideOf(id)) await showFace(id);
 }
@@ -915,6 +917,7 @@ const KV = (k, v, c) => EL("div", {class: "kv"}, EL("span", {}, k), EL("span", {
 const note = (...s) => EL("p", {class: "note"}, ...s);
 const field = (label, obj, k, o = {}) => EL("div", {class: "f"}, EL("label", {}, label), EL(o.area ? "textarea" : "input", {value: obj()[k] || "", type: o.type, placeholder: o.placeholder, rows: o.area ? 3 : undefined, oninput: e => commit(label, () => { obj()[k] = e.target.value; if (o.then) o.then(); }, {key: "i." + k, typing: true})}));
 const ICON = {
+  analyse: "M2 10h2l2-5 3 9 2-6 1 2h1M13.500 13.500l3.500 3.500M15 11.500a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z",
   clean: "M2 11h5l2-8 3 14 2-6h4", protect: "M10 2.5 16.500 5v5c0 4-3 6.500-6.500 7.500C6.500 16.500 3.500 14 3.500 10V5z", trim: "M5 3v14M15 3v14M5 10h10M8 7l-3 3 3 3M12 7l3 3-3 3",
   hand: "M4 16l1-4 9-9 3 3-9 9zM12 5l3 3", retouch: "M3.500 5.500h13v9h-13zM6 12l3-4 2 3 3-4", hum: "M2 10c2-7 4-7 5.500 0s3.500 7 5 0 3.500-7 5.500 0", clip: "M2 15 6 6h8l4 9M2 6h2M16 6h2", rumble: "M2 12c3-4 5-4 8 0s5 4 8 0", balance: "M10 3v14M3 7h14M3 7l-1 5h4L5 7M15 7l-1 5h4l-1-5",
   tracks: "M4 3v14M4 4h9l-2 3 2 3H4", album: "M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM10 8.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3z", export: "M10 3v9M6.500 8.500 10 12l3.500-3.500M3 14v3h14v-3", batch: "M3 5h14M3 10h14M3 15h9"
@@ -923,6 +926,16 @@ const humOf = () => face.hum || {on: false, width: 1, freqs: []}, rumOf = () => 
 const measured = new Map();   // measurements of each side (not part of the document)
 const M = (id = face.id) => { if (!measured.has(id)) measured.set(id, {}); return measured.get(id); };
 const TOOLS = {
+  analyse() {
+    const a = analysis(), many = doc.faces.length > 1, sides = doc.faces.filter(f => !missing.has(f.id)), force = a ? A.force || a.strength : 0;
+    if (A.scope !== "all" && !sides.some(f => f.id === A.scope)) A.scope = "all";
+    return [F(t("toAnalyse"), seg(A.scope, [["all", many ? t("allAlbum") : t("wholeSide")], ...(many ? sides.map(f => [f.id, t("side", f.letter)]) : [])], v => { A.scope = v; ui(); })),
+      EL("button", {class: a && scopeOf(a) === A.scope ? "" : "main", onclick: runAnalysis}, t(a && scopeOf(a) === A.scope ? "analyseAgain" : "analyse")),
+      ...(a ? [KV(t("analysedPart"), scopeName(a)), KV(t("heard"), time(a.heard, 0) + " " + t("allOfIt")), KV(t("compared"), t("comparedV", a.ex.length, time(a.ex.reduce((n, e) => n + (e.b - e.a) / sideOf(e.face).src.rate, 0), 0))), KV(t("wear"), t(wear(a))),
+        a.grooveSec >= 3 ? KV(t("grooveAlone"), t("perMin", about3(a.groove))) : null, KV(t("protectionAdvised"), t(["none", "normal", "maximum"][a.protect])), KV(t("tookTime"), time(a.took, 0)),
+        EL("div", {style: "flex:1"}), EL("button", {class: a.confidence ? "" : "main", onclick: () => judge.open(0)}, t("judgeMyself")), Object.keys(a.votes).length ? EL("button", {onclick: () => { A.screen = "votes"; ui(); }}, t("seeVotes")) : null,
+        EL("button", {class: a.confidence ? "main" : "", onclick: () => { P.strength = force; P.protect = a.protect; P.scope = scopeOf(a) === "all" ? many ? "all" : "face" : "face"; P.short = false; tool = "clean"; const id = a.sides[0].id; if (P.scope === "face" && face.id !== id) showFace(id); ui(); toast(t("forceReady", force)); }}, t("useForce", force)), note(t("nothingChanges"))] : [])];
+  },
   clean() {
     const many = doc.faces.length > 1, n = reps.filter(r => r.kind === "clean"), off = n.filter(r => r.off).length, inSel = sel ? between(sel.a, sel.b).filter(r => !r.off) : [];
     if (P.scope === "sel" && !sel) P.scope = "face"; if (P.scope === "all" && !many) P.scope = "face";
@@ -1046,7 +1059,218 @@ const TOOLS = {
   }
 };
 const hz = f => f >= 1000 ? num(f / 1000, f < 10000 ? 2 : 1) + " kHz" : num(f, 0) + " Hz";
-const GROUPS = [["g.clean", ["clean", "protect", "trim"]], ["g.repair", ["hand", "retouch", "hum", "clip", "rumble", "balance"]], ["g.album", ["tracks", "album", "export", "batch"]]];
+const GROUPS = [["g.clean", ["analyse", "clean", "protect", "trim"]], ["g.repair", ["hand", "retouch", "hum", "clip", "rumble", "balance"]], ["g.album", ["tracks", "album", "export", "batch"]]];
+
+// ---------- Which strength? (analysis of the record) ----------
+// The result and the votes are kept with the project, but are not steps to undo: they change nothing.
+const A = {scope: "all", force: 0, screen: "", reset() { judge.stop(); ++judge.gen; A.force = 0; A.screen = ""; A.byEar = A.voteScope = null; }};   // screen: "", "judge" or "votes"
+const analysis = () => { const a = doc && doc.analysis; return a && a.v === 1 && a.sides.every(x => sideOf(x.id)) ? a : null; };
+const sideWord = id => { const s = t("side", sideOf(id).letter); return s[0].toLowerCase() + s.slice(1); };   // inside a sentence
+const scopeOf = a => a.scope || (a.sides.length === doc.faces.length ? "all" : a.sides[0].id);
+const scopeName = a => a.sides.length === doc.faces.length ? doc.faces.length > 1 ? t("allAlbum") : t("wholeSide") : a.sides.map(x => t("side", sideOf(x.id).letter)).join(", ");
+function keepAnalysis(change) { change(); saved(t("unsaved")); clearTimeout(keepAnalysis.t); keepAnalysis.t = setTimeout(sync, 250); }
+const runAnalysis = attempt(async () => {
+  if (player.on) player.stop();
+  const faces = A.scope === "all" ? doc.faces.filter(f => !missing.has(f.id)).map(f => f.id) : [A.scope];
+  await sync();
+  const scope = A.scope;
+  analysed(await job("analyse", {faces}, t("j.analyse"), {scope}), scope);
+});
+function analysed(r, scope) {
+  if (!r.sides.every(x => sideOf(x.id))) return toast(t("sideGone"), true);
+  const old = analysis(), places = a => JSON.stringify([a.judge, a.judge.map(j => [a.ex[j.i].face, a.ex[j.i].a, a.ex[j.i].b])]);
+  A.reset(); A.force = r.strength;
+  // The same excerpts: the votes are still right.
+  const same = old && places(old) === places(r);
+  keepAnalysis(() => { doc.analysis = {...r, scope, votes: same ? old.votes : {}, blind: old ? old.blind : true}; });
+  tool = "analyse"; ui();
+}
+const KIND = ["#8fc7e8", "#fdf9d6", "#f09a4a"], VOTE = {clicks: "#f0c36a", ok: "#c6e07e", hurt: "#ff7a68"};
+const about3 = v => num(v >= 100 ? Math.round(v / 10) * 10 : v, v >= 2.95 || v < .05 ? 0 : 1);
+const wear = a => a.damage < 10 ? "wear0" : a.damage < 100 ? "wear1" : a.damage < 600 ? "wear2" : "wear3";
+// Kind of passage where strength s adds the most repairs.
+function whereMost(a, s) { const k = [0, 0, 0]; for (const e of a.ex) k[e.kind] += e.at[s - 1][1] * e.w; return k.indexOf(Math.max(...k)); }
+const fixes = (a, s) => a.clicks[s - 1][0] + a.crackles[s - 1][0];
+function reasons(a) {
+  const s = a.strength, out = [], fewer = s > 1 ? fixes(a, s) - fixes(a, s - 1) : 0;
+  if (fixes(a, 5) < 3) return [t("why.clean")];
+  if (fewer >= 1) out.push(t("why.less", s - 1, about3(fewer), t("in" + whereMost(a, s))));
+  // (one unit of the cost is a clear error on the bench)
+  const near = [s + 1, s - 1].filter(v => v >= 1 && v <= 5 && a.cost[v - 1] - a.cost[s - 1] < .2);
+  if (near.length) return [...out, t("why.near", near[0])];
+  out.push(s < 5 ? t("why.more", s + 1, t("in" + whereMost(a, s + 1))) : t("why.five"));
+  return out;
+}
+function adviceView(a) {
+  const force = A.force || a.strength, cells = f => [1, 2, 3, 4, 5].map((v, i) => EL("td", {class: v === force ? "on" : ""}, f(v, i))), row = (k, sub, f) => EL("tr", {}, EL("th", {scope: "row"}, t(k), EL("span", {}, t(sub))), cells(f));
+  const range = x => [EL("b", {}, about3(x[0])), a.ex.length < 6 ? null : EL("span", {}, t("range", about3(x[1]), about3(x[2])))].filter(Boolean);
+  const pct = v => num(100 * v, v < .0995 / 100 * 10 ? 2 : 1) + " %", weak = a.confidence === 0;
+  return [EL("div", {class: "verdict" + (weak ? " weak" : "")}, EL("div", {class: "big", "aria-hidden": "true"}, a.strength),
+      EL("div", {}, EL("h2", {}, t(weak ? "adviceWeak" : "advice", a.strength)), EL("p", {}, reasons(a).join(" ")),
+        EL("p", {class: "conf"}, EL("i", {class: "on"}), EL("i", {class: a.confidence > 0 ? "on" : ""}), EL("i", {class: a.confidence > 1 ? "on" : ""}), EL("b", {}, t("conf" + a.confidence)), EL("span", {}, t(a.ex.length < 6 ? "confWhyFew" : !a.confidence && a.risk[a.strength - 1] === 2 ? "confWhyRisk" : "confWhy" + a.confidence))))),
+    EL("div", {class: "tbox"}, EL("table", {class: "five", "aria-label": t("fiveCompared")}, EL("tbody", {},
+      row("strength", "ofCleaning", v => EL("button", {class: v === force ? "on" : "", "aria-pressed": String(v === force), "aria-label": t("forceN", v), onclick: () => { A.force = v; ui(); }}, String(v))),
+      row("clicksFixed", "perMinute", (v, i) => range(a.clicks[i])), row("cracklesFixed", "perMinute", (v, i) => range(a.crackles[i])),
+      row("soundChanged", "shareOfMusic", (v, i) => EL("b", {}, pct(a.changed[i][0]))),
+      row("riskMusic", "estimated", (v, i) => EL("b", {class: ["", "warn", "bad"][a.risk[i]], title: t("riskWhy" + a.risk[i])}, t("risk" + a.risk[i]))),
+      row("listen", "whereItChanges", v => EL("button", {"aria-label": t("listen") + ", " + t("forceN", v), onclick: () => judge.open(mostChanged(a, v), v)}, t("listen")))))),
+    EL("div", {class: "from"}, EL("div", {class: "hd"}, EL("h3", {}, t("whereFrom")), EL("div", {class: "lg"}, KIND.map((c, i) => EL("span", {}, EL("i", {style: "background:" + c}), t("kind" + i))), EL("span", {}, EL("i", {class: "out"}), t("cutPart")))),
+      a.sides.map(x => { const f = sideOf(x.id), c = EL("canvas", {role: "img", "aria-label": t("excerptsOf", f.letter)}); sideDrawing(c, f, a); return EL("div", {class: "line"}, EL("b", {}, t("side", f.letter)), c); }),
+      EL("p", {class: "note"}, t(["how", "howAll", "howMost"][a.stop || 0], a.ex.length)))];
+}
+const sideWaves = new Map();
+async function sideDrawing(c, f, a) {
+  const key = f.id + "/" + f.src.hash;
+  const paint = () => {
+    const w = sideWaves.get(key), W = c.width = Math.round(c.clientWidth * draw.dpr), H = c.height = Math.round(c.clientHeight * draw.dpr), x = c.getContext("2d");
+    if (!W) return;
+    x.fillStyle = "#0c1114"; x.fillRect(0, 0, W, H);
+    const C = f.src.ch, n = 800, g = H * .47 / Math.max(.05, tops.get(f.id) || w && Math.max(...w) || 1);
+    x.fillStyle = "#4d6b66";
+    for (let i = 0; w && i < n; ++i) { let m = 0; for (let q = 0; q < C; ++q) m = Math.max(m, -w[3 * (i * C + q)], w[3 * (i * C + q) + 1]); x.fillRect(i * W / n, H / 2 - m * g, W / n + .5, Math.max(1, 2 * m * g)); }
+    const k = W / f.src.frames;
+    x.strokeStyle = "#a2b4b1"; x.lineWidth = draw.dpr;
+    for (const [p, q] of [[0, f.trim.a], [f.trim.b, f.src.frames]]) if (q > p) x.strokeRect(p * k + 1, 1, Math.max(3, (q - p) * k - 2), H - 2);
+    for (const e of a.ex) if (e.face === f.id) { x.fillStyle = KIND[e.kind]; x.fillRect(e.a * k, 0, Math.max(3 * draw.dpr, (e.b - e.a) * k), H); }
+  };
+  if (!sideWaves.has(key)) try { sideWaves.set(key, new Float32Array(await api("wave", undefined, {face: f.id, view: "before", a: 0, b: f.src.frames, w: 800}))); } catch (e) { /* drawn without it */ }
+  requestAnimationFrame(paint);
+}
+// Excerpt where this strength changes the most compared with the one below.
+function mostChanged(a, v) { let b = 0, m = -1; a.judge.forEach((j, i) => { const q = a.ex[j.i].at, d = Math.abs(q[v - 1][0] - (v > 1 ? q[v - 2][0] : 0)); if (d > m) { m = d; b = i; } }); return b; }
+// The two neighbouring strengths that differ the most there.
+function apart(e) { let b = 1; for (let s = 2; s < 5; ++s) if (e.at[s][1] > e.at[b][1]) b = s; return [b, b + 1]; }
+
+// Strength chosen by the votes: the one with the least to blame on average, a damage counting
+// twice as much as a click left. Only those judged at least half as often as the most judged.
+function chosenByEar(votes, advice) {
+  const n = {}, r = {most: 0, best: 0, judged: 0};
+  for (let v = 1; v <= 5; ++v) n[v] = {clicks: 0, ok: 0, hurt: 0, all: 0};
+  for (const e of Object.values(votes || {})) { let any = false; for (const [v, w] of Object.entries(e)) if (w && n[v]) { ++n[v][w]; ++n[v].all; any = true; } r.judged += any; }
+  r.most = Math.max(...Object.values(n).map(x => x.all));
+  const cost = v => (n[v].clicks + 2 * n[v].hurt) / n[v].all;
+  for (let v = 1; v <= 5; ++v) if (n[v].all && n[v].all * 2 >= r.most) {
+    const d = r.best ? cost(v) - cost(r.best) : -1;
+    if (d < -1e-9 || (Math.abs(d) < 1e-9 && Math.abs(v - advice) < Math.abs(r.best - advice))) r.best = v;
+  }
+  r.n = n;
+  return r;
+}
+
+// Listening to the excerpts: every version plays at the same time, one is heard.
+const judge = {
+  i: 0, ver: 0, last: 1, on: false, gen: 0, buf: null,   // ver: 0 original, 1 to 5, 6 removed
+  a() { return analysis(); },
+  blind() { return this.a().blind && !this.see; },   // see: opened from the table, on a given strength
+  ex() { const a = this.a(); return a.ex[a.judge[this.i].i]; },
+  order(i = this.i) {   // blind: another order for each excerpt, always the same one
+    const a = this.a(), o = [1, 2, 3, 4, 5];
+    if (!this.blind()) return o;
+    let s = (a.ex[a.judge[i].i].a + 77 * i + 1) % 2147483647 || 1;
+    for (let k = 4; k > 0; --k) { s = s * 48271 % 2147483647; const q = s % (k + 1); [o[k], o[q]] = [o[q], o[k]]; }
+    return o;
+  },
+  async open(i = 0, v) {
+    if (player.on) player.stop();
+    A.screen = "judge"; this.stop();
+    if (v) this.see = true;
+    this.i = i; this.ver = v || this.order(i)[0]; this.last = this.ver; this.buf = null; this.failed = false;
+    ui();
+    await this.load();
+  },
+  load: attempt(async function () {
+    const g = ++judge.gen;
+   try {
+    const e = judge.ex(), f = sideOf(e.face), get = () => Promise.all([0, 1, 2, 3, 4, 5].map(v => api("excerpt", undefined, {face: e.face, a: e.a, b: e.b, v})));
+    let d;
+    try { d = await get(); } catch (x) { if (x.message !== "no_excerpt") throw x; await sync(); await job("excerpt", {face: e.face, a: e.a, b: e.b}, t("j.excerpt"), {}); d = await get(); }
+    if (g !== judge.gen) return;
+    const C = f.src.ch, rate = f.src.rate, n = d[0].byteLength / 4 / C, fade = Math.round(rate * .005);
+    judge.buf = d.map(x => { const s = new Float32Array(x), b = new AudioBuffer({numberOfChannels: C, length: n, sampleRate: rate}); for (let c = 0; c < C; ++c) { const o = b.getChannelData(c); for (let k = 0; k < n; ++k) o[k] = s[k * C + c] * Math.min(1, k / fade, (n - 1 - k) / fade); } return b; });
+    judge.sec = n / rate; judge.pos = 0;
+    ui();
+    if (judge.want) { judge.want = false; judge.play(); }
+   } catch (x) { if (g === judge.gen) { judge.failed = true; judge.paint(); } throw x; }
+  }),
+  async play() {
+    if (!this.buf) { this.want = true; return; }
+    const rate = this.buf[0].sampleRate;
+    if (!this.ctx || this.rate !== rate) { if (this.ctx) this.ctx.close(); this.rate = rate; try { this.ctx = new AudioContext({sampleRate: rate, latencyHint: "interactive"}); } catch (e) { this.ctx = new AudioContext(); } this.out = this.ctx.createGain(); this.out.connect(this.ctx.destination); }
+    await this.ctx.resume();
+    if (this.on || !this.buf) return;
+    this.volume();
+    const at = this.ctx.currentTime + .05;
+    this.gains = []; this.nodes = this.buf.map(b => { const s = this.ctx.createBufferSource(), g = this.ctx.createGain(); s.buffer = b; s.loop = true; s.connect(g); g.connect(this.out); this.gains.push(g); s.start(at, this.pos % this.sec); return s; });
+    this.t0 = at - this.pos; this.on = true;
+    this.mix(true); this.paint(); this.tick();
+  },
+  stop() { if (this.on) { this.pos = this.now(); for (const s of this.nodes) { try { s.stop(); } catch (e) { /* already ended */ } } } this.on = this.want = false; },
+  now() { return Math.max(0, this.ctx.currentTime - (this.ctx.outputLatency || this.ctx.baseLatency || 0) - this.t0) % this.sec; },
+  volume() { if (this.out) this.out.gain.value = Math.pow(Number($("vol").value) / 100, 2) * 1.4; },
+  mix(now) { if (this.on) this.gains.forEach((g, k) => { const v = this.ver === 6 ? k === 0 ? 1 : k === this.last ? -1 : 0 : k === this.ver ? 1 : 0; if (now) g.gain.value = v; else g.gain.setTargetAtTime(v, this.ctx.currentTime, .004); }); },
+  toggle() { if (this.on) { this.stop(); this.paint(); } else this.play(); },
+  pick(v) { this.ver = v; if (v > 0 && v < 6) this.last = v; this.mix(); this.paint(); },
+  vote(w) { if (this.ver < 1 || this.ver > 5) return; keepAnalysis(() => { const a = this.a(), e = a.votes[this.i] = a.votes[this.i] || {}; if (e[this.ver] === w) delete e[this.ver]; else e[this.ver] = w; if (!Object.keys(e).length) delete a.votes[this.i]; }); this.paint(); },
+  go(i) { const was = this.on; this.stop(); this.open((i + this.a().judge.length) % this.a().judge.length).then(() => { if (was && A.screen === "judge") this.play(); }); },
+  close(to = "") { this.stop(); ++this.gen; if (!to) this.see = false; A.screen = to; ui(); },
+  tick() { if (!this.on || A.screen !== "judge") return; const h = $("jHead"); if (h) h.style.left = 100 * this.now() / this.sec + "%"; requestAnimationFrame(() => this.tick()); },
+  name(e, i) { return t(i) + ", " + (doc.faces.length > 1 ? sideWord(e.face) + ", " : "") + time(e.a / sideOf(e.face).src.rate, 0); },
+  paint() { if (A.screen === "judge") { const had = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.f : ""; $("full").replaceChildren(...this.view()); const e = had && $("full").querySelector(`[data-f="${had}"]`); if (e) e.focus(); this.wave(); } },
+  view() {
+    const a = this.a(), e = this.ex(), j = a.judge[this.i], ord = this.order(), mine = a.votes[this.i] || {}, done = Object.keys(a.votes).length, L = k => this.blind() ? "ABCDE"[ord.indexOf(k)] : String(k);
+    const btn = (v, label, big) => EL("button", {class: (this.ver === v ? "on" : "") + (big ? " n" : ""), "data-f": "v" + v, "aria-pressed": String(this.ver === v), onclick: () => this.pick(v)}, label, EL("span", {}, mine[v] && big ? t("voted." + mine[v]) : ""));
+    return [EL("header", {}, EL("button", {"data-f": "back", onclick: () => this.close()}, "‹ " + t("backToAdvice")), EL("h1", {}, t("judgeMyself")), EL("label", {class: "vol"}, t("volume"), EL("input", {type: "range", min: 0, max: 100, value: $("vol").value, oninput: x => { $("vol").value = x.target.value; this.volume(); $("vol").oninput(); }})),
+        EL("label", {class: "switch"}, EL("input", {type: "checkbox", role: "switch", "data-f": "blind", checked: this.blind(), onchange: x => { this.see = false; keepAnalysis(() => { a.blind = x.target.checked; }); if (this.ver === 6) this.pick(this.last); else this.paint(); }}), EL("span", {}, t("blind")))),
+      EL("div", {class: "cols"}, EL("nav", {"aria-label": t("excerpts")}, EL("h2", {}, t(done === 1 ? "judged1" : "judgedOf", done, a.judge.length)), a.judge.map((q, i) => { const x = a.ex[q.i], n = Object.keys(a.votes[i] || {}).length; return EL("button", {class: (i === this.i ? "on" : "") + (n ? " done" : ""), "data-f": "e" + i, "aria-current": i === this.i ? "true" : null, onclick: () => this.go(i)}, EL("b", {}, i + 1), EL("span", {}, t("kindOf" + x.kind), EL("i", {}, (doc.faces.length > 1 ? sideWord(x.face) + ", " : "") + time(x.a / sideOf(x.face).src.rate, 0))), EL("i", {}, n ? t(n > 1 ? "nVotes" : "oneVote", n) : "")); })),
+        EL("section", {}, EL("div", {}, EL("h2", {}, this.name(e, "kindOf" + e.kind)), EL("p", {class: "note"}, j.random ? t("becauseRandom") : t("becauseDiffer", ...apart(e)))),
+          EL("div", {class: "jwave"}, EL("canvas", {id: "jWave", role: "img", "aria-label": t("excerptWave")}), this.blind() ? EL("p", {}, t("marksHidden")) : null, EL("i", {id: "jHead", style: "left:" + (this.buf ? 100 * (this.on ? this.now() : this.pos || 0) / this.sec : 0) + "%"})),
+          EL("div", {class: "jplay"}, EL("button", {class: "round", "data-f": "play", "aria-label": t(this.on ? "pause" : "play"), disabled: !this.buf, onclick: () => this.toggle()}, (() => { const s = SVG(this.on ? "M4 3h4v14H4zM12 3h4v14h-4z" : "M5 2.5 17 10 5 17.5z", 24); s.firstChild.setAttribute("fill", "currentColor"); return s; })()),
+            EL("div", {class: "vers", role: "group", "aria-label": t("versions")}, btn(0, t("original")), ord.map(v => btn(v, L(v), true)), this.blind() ? null : btn(6, t("removed")))),
+          this.failed ? EL("div", {class: "row"}, EL("button", {class: "main", style: "flex:none", "data-f": "again", onclick: () => this.open(this.i, this.see ? this.ver : undefined)}, t("prepareAgain"))) : EL("p", {class: "note"}, this.buf ? t("loopNote") : t("preparing")),
+          EL("div", {}, EL("h3", {}, this.ver > 0 && this.ver < 6 ? t(this.blind() ? "askVersion" : "askForce", L(this.ver)) : t("pickVersion")), EL("div", {class: "votes"}, ["clicks", "ok", "hurt"].map(w => EL("button", {class: mine[this.ver] === w ? "on" : "", "data-f": "w" + w, style: "--c:" + VOTE[w], disabled: this.ver < 1 || this.ver > 5, "aria-pressed": String(mine[this.ver] === w), onclick: () => this.vote(w)}, t("vote." + w))))),
+          EL("footer", {}, EL("span", {class: "note"}, t("stopAnytime")), EL("div", {class: "row"}, EL("button", {"data-f": "res", disabled: !done, onclick: () => this.close("votes")}, t("seeResult")), EL("button", {class: "main", "data-f": "next", onclick: () => this.go(this.i + 1)}, t("nextExcerpt"))))))];
+  },
+  wave() {
+    const c = $("jWave");
+    if (!c || !this.buf) return;
+    const W = c.width = Math.round(c.clientWidth * draw.dpr), H0 = c.height = Math.round(c.clientHeight * draw.dpr), lane = 38 * draw.dpr, H = H0 - lane, x = c.getContext("2d"), C = this.buf[0].numberOfChannels, n = this.buf[0].length, blind = this.blind();
+    const s = [...Array(C)].map((_, q) => this.buf[this.ver === 6 ? 0 : this.ver].getChannelData(q)), o = [...Array(C)].map((_, q) => this.buf[0].getChannelData(q)), y = [...Array(C)].map((_, q) => this.buf[this.last].getChannelData(q));
+    let top = .05; for (const q of o) for (let i = 0; i < n; i += 7) top = Math.max(top, Math.abs(q[i]));
+    x.fillStyle = this.ver === 6 ? "#3a4b4a" : "#86aaa2";
+    // (blind: always the same drawing)
+    for (let p = 0; p < W; p += 2) { let m = 0; for (const q of blind ? o : s) for (let i = Math.floor(p * n / W); i < (p + 2) * n / W; i += 3) m = Math.max(m, Math.abs(q[i] || 0)); x.fillRect(p, H / 2 - m / top * H * .46, 2, Math.max(1, m / top * H * .92)); }
+    x.fillStyle = "#1a2327"; x.fillRect(0, H, W, lane); x.fillStyle = "#35444a"; x.fillRect(0, H, W, 1);
+    if (blind || !this.ver) return;
+    x.fillStyle = "#ff7a68";
+    for (let p = 0; p < W; p += 3) { let m = 0; for (let q = 0; q < C; ++q) for (let i = Math.floor(p * n / W); i < (p + 3) * n / W; ++i) m = Math.max(m, Math.abs(o[q][i] - y[q][i]) || 0); if (m > 1e-5) { const h = clamp(4 + (20 * Math.log10(m) + 62) * .42, 4, 30) * draw.dpr; x.fillRect(p, H0 - 4 * draw.dpr - h, 3, h); } }
+  }
+};
+function votesView() {
+  const a = analysis(), r = chosenByEar(a.votes, a.strength), force = A.byEar && A.byEar.was === r.best ? A.byEar.force : r.best, many = doc.faces.length > 1, sides = doc.faces.filter(f => !missing.has(f.id));
+  if (!A.voteScope || (A.voteScope !== "all" && !sideOf(A.voteScope))) A.voteScope = scopeOf(a);
+  const what = A.voteScope === "all" ? many ? "cleanAlbum" : "cleanSide" : "cleanSideN", again = a.judge.map((_, i) => i).filter(i => ["clicks", "hurt"].includes((a.votes[i] || {})[r.best])), n = r.n[r.best] || {ok: 0, all: 0};
+  return [EL("header", {}, EL("button", {onclick: () => judge.open(judge.i)}, "‹ " + t("backToListen")), EL("h1", {}, t("votesResult"))),
+    EL("div", {class: "result"}, EL("section", {}, EL("h2", {}, t("earsChoose", r.best)), EL("p", {}, t("foundPerfect", n.ok, n.all) + " " + (r.best === a.strength ? t("sameAdvice") : t("otherAdvice", a.strength))),
+        r.judged < 4 ? EL("p", {class: "warn"}, t("fewVotes", r.judged)) : null,
+        F(t("cleanWith", force), seg(A.voteScope, [...(many ? [["all", t("allAlbum")]] : []), ...sides.map(f => [f.id, many ? t("side", f.letter) : t("wholeSide")])].map(([k, l]) => [many || k !== "all" ? k : "all", l]), v => { A.voteScope = v; ui(); })),
+        EL("button", {class: "main", onclick: attempt(async () => { const ids = A.voteScope === "all" ? sides.map(f => f.id) : [A.voteScope]; P.strength = force; P.protect = 1; A.screen = ""; tool = "clean"; if (!ids.includes(face.id)) await showFace(ids[0]); ui(); await cleanSides(ids, {strength: force, protect: 1, short: false, part: null}); })}, t(what, A.voteScope !== "all" && many ? sideOf(A.voteScope).letter : "")),
+        note(t("cleanLong"))),
+      EL("section", {}, EL("div", {class: "lg"}, ["clicks", "ok", "hurt"].map(w => EL("span", {}, EL("i", {style: "background:" + VOTE[w]}), t("vote." + w)))),
+        [1, 2, 3, 4, 5].map(v => EL("button", {class: "bar" + (v === force ? " on" : ""), "aria-pressed": String(v === force), "aria-label": t("barOf", v, r.n[v].clicks, r.n[v].ok, r.n[v].hurt), onclick: () => { A.byEar = {was: r.best, force: v}; ui(); }}, EL("b", {}, t("forceN", v)), EL("span", {}, r.n[v].all ? ["clicks", "ok", "hurt"].filter(w => r.n[v][w]).map(w => EL("i", {style: `flex:${r.n[v][w]} 1 0;background:${VOTE[w]}`}, r.n[v][w])) : EL("em", {}, t("notJudged"))))),
+        again.length ? EL("footer", {}, EL("p", {}, t(again.length > 1 ? "notPerfectN" : "notPerfect1", r.best, again.length)), EL("button", {onclick: () => judge.open(again[0])}, t("listenAgain"))) : null))];
+}
+// Result instead of the drawing of the side; listening and votes over everything.
+ui.analysis = () => {
+  const a = tool === "analyse" && face && !missing.has(face.id) ? analysis() : null, v = $("advice"), f = $("full");
+  if (!a || tool !== "analyse") { if (A.screen) judge.stop(); A.screen = ""; }
+  v.hidden = tool !== "analyse" || !face || missing.has(face.id);
+  const top = v.scrollTop;
+  v.replaceChildren(...(v.hidden ? [] : a ? adviceView(a) : [EL("div", {class: "start"}, EL("h2", {}, t("whichForce")), EL("p", {}, t("analyseNote")), EL("button", {class: "main", onclick: runAnalysis}, t("analyse")))]));
+  v.scrollTop = top;
+  f.hidden = !A.screen;
+  document.querySelectorAll("#top, main, body > footer").forEach(e => { e.inert = !!A.screen; });
+  if (A.screen === "judge") judge.paint(); else f.replaceChildren(...(A.screen === "votes" ? votesView() : []));
+};
 
 // ---------- Interface ----------
 function ui() {
@@ -1074,12 +1298,12 @@ function ui() {
   $("tool").replaceChildren(...(tool === "batch" || open ? [EL("h2", {}, t("tool." + tool)), ...TOOLS[tool]().filter(Boolean)] : []));
   $("panel").scrollTop = ps;
   if (had >= 0) { const e = $("tool").querySelectorAll("input,textarea")[had]; if (e) e.focus(); }
-  ui.repair(); ui.views(); ui.play(); info(); empty();
+  ui.repair(); ui.views(); ui.play(); info(); empty(); ui.analysis();
 }
 ui.views = () => $("views").replaceChildren(...["before", "after", "removed"].map((k, i) => EL("button", {class: mode === k ? "on" : "", "aria-pressed": String(mode === k), title: String(i + 1), onclick: () => setMode(k)}, t(k))));
 ui.play = () => { $("play").replaceChildren((() => { const s = SVG(player.on ? "M4 3h4v14H4zM12 3h4v14h-4z" : "M5 2.5 17 10 5 17.5z", 20); s.firstChild.setAttribute("fill", "currentColor"); return s; })()); $("play").setAttribute("aria-label", t(player.on ? "pause" : "play")); };
 ui.repair = () => {
-  const show = face && !missing.has(face.id) && reps.length && !["album", "export", "batch"].includes(tool);
+  const show = face && !missing.has(face.id) && reps.length && !["analyse", "album", "export", "batch"].includes(tool);
   $("repair").hidden = !show;
   if (!show) return;
   const i = rep ? reps.indexOf(rep) : -1;
@@ -1144,6 +1368,15 @@ function setLang(l) {
 function setupKeys() {
   addEventListener("keydown", e => {
     const inField = e.target.closest && e.target.closest("input:not([type=range]):not([type=checkbox]), textarea, select, dialog[open]"), c = e.ctrlKey || e.metaKey, k = e.key;
+    if (A.screen && !document.querySelector("dialog[open]")) {   // listening to the excerpts
+      if (k === "Escape") { e.preventDefault(); return judge.close(); }
+      if (A.screen !== "judge" || c || inField) return;
+      const o = judge.order(), i = "abcde".indexOf(k.toLowerCase()), v = k >= "1" && k <= "5" ? o[k - 1] : k.length === 1 && i >= 0 ? o[i] : k.toLowerCase() === "o" ? 0 : k.toLowerCase() === "r" && !judge.blind() ? 6 : -1;
+      if (v >= 0) { e.preventDefault(); judge.pick(v); }
+      else if (k === " ") { e.preventDefault(); if (judge.buf) judge.toggle(); }
+      else if ((k === "ArrowDown" || k === "ArrowUp") && e.target.type !== "range") { e.preventDefault(); judge.go(judge.i + (k === "ArrowDown" ? 1 : -1)); }
+      return;
+    }
     if (k === "Escape") { closeMenus(); if (!inField && sel) { select(null); ui(); } return; }
     if (c && k.toLowerCase() === "e" && face) { tool = "export"; ui(); e.preventDefault(); return; }
     if (inField) return;
@@ -1225,7 +1458,7 @@ async function boot() {
   if (b.doc && b.doc.faces && b.doc.faces.length) {
     doc = b.doc;
     missing = new Map(b.missing.map(m => [m.face, m.why]));
-    hist = [{label: t("h.project"), doc: JSON.stringify(doc), at: 0}]; hi = 0;
+    hist = [{label: t("h.project"), doc: snap(), at: 0}]; hi = 0;
     await showFace(doc.faces[0].id); plan();
   }
   if (b.job && b.job.kind) await resume(b.job);

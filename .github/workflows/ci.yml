@@ -47,7 +47,9 @@ jobs:
       - name: Build
         run: ./desktop/build.sh
       - name: Tests of Studio
-        run: ./build-desktop/lin/vinylclean-studio-tests
+        run: |
+          ./build-desktop/lin/vinylclean-studio-tests
+          node studio/tests/test_page.js
       - name: Keep the files
         uses: actions/upload-artifact@v4
         with:
